@@ -287,19 +287,20 @@ private fun KeplerBottomNavItem(
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .offset(x = 11.dp, y = (-5).dp)
-                        .widthIn(min = 16.dp)
-                        .height(16.dp)
+                        .offset(x = 12.dp, y = (-6).dp)
+                        .widthIn(min = 19.dp)
+                        .height(19.dp)
                         .clip(CircleShape)
                         .background(if (badgeAlert) Color(0xFFEF4444) else Color(0xFF6366F1))
                         .border(1.5.dp, NavSurfaceColor, CircleShape)
-                        .padding(horizontal = 4.dp),
+                        .padding(horizontal = 3.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
                         text = if (badgeCount > 99) "99+" else badgeCount.toString(),
                         color = Color.White,
-                        fontSize = 8.5.sp,
+                        fontSize = 8.sp,
+                        lineHeight = 9.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                     )

@@ -223,6 +223,32 @@ fun TaskDetailSheet(
 
             Spacer(Modifier.height(14.dp))
 
+            // Notes (directly below title)
+            SectionLabel("Notes")
+            Spacer(Modifier.height(8.dp))
+            OutlinedTextField(
+                value = notes,
+                onValueChange = { value ->
+                    notes = value
+                    onUpdate(task.copy(notes = value))
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(110.dp),
+                placeholder = { Text("Write details, context, or links...", fontSize = 12.sp, color = Color(0xFF64748B)) },
+                textStyle = TextStyle(color = Color(0xFFCBD5E1), fontSize = 12.sp, lineHeight = 18.sp),
+                shape = RoundedCornerShape(12.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = IndigoAccent,
+                    unfocusedBorderColor = BorderSlate,
+                    focusedContainerColor = SurfaceField,
+                    unfocusedContainerColor = SurfaceField,
+                    cursorColor = IndigoAccent,
+                ),
+            )
+
+            Spacer(Modifier.height(14.dp))
+
             // Core fields
             Column(
                 modifier = Modifier
@@ -530,32 +556,6 @@ fun TaskDetailSheet(
                     )
                 }
             }
-
-            Spacer(Modifier.height(18.dp))
-
-            // Notes
-            SectionLabel("Notes")
-            Spacer(Modifier.height(8.dp))
-            OutlinedTextField(
-                value = notes,
-                onValueChange = { value ->
-                    notes = value
-                    onUpdate(task.copy(notes = value))
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(110.dp),
-                placeholder = { Text("Write details, context, or links...", fontSize = 12.sp, color = Color(0xFF64748B)) },
-                textStyle = TextStyle(color = Color(0xFFCBD5E1), fontSize = 12.sp, lineHeight = 18.sp),
-                shape = RoundedCornerShape(12.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = IndigoAccent,
-                    unfocusedBorderColor = BorderSlate,
-                    focusedContainerColor = SurfaceField,
-                    unfocusedContainerColor = SurfaceField,
-                    cursorColor = IndigoAccent,
-                ),
-            )
 
             Spacer(Modifier.height(18.dp))
 

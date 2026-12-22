@@ -1,7 +1,12 @@
 package com.kepler.todo.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -28,6 +33,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.outlined.EventAvailable
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -201,6 +208,7 @@ fun CalendarContent(
     val activeSelectedTasks = selectedTasks.filter { it.status != "done" }
     val completedSelectedTasks = selectedTasks.filter { it.status == "done" }
     var completedExpanded by rememberSaveable(selectedDate) { mutableStateOf(false) }
+    var listExpanded by rememberSaveable { mutableStateOf(false) }
 
     Column(
         modifier = modifier
@@ -208,6 +216,11 @@ fun CalendarContent(
             .background(SpaceBlack),
     ) {
         // --------------------------------------------- Pinned Calendar Section
+        AnimatedVisibility(
+            visible = !listExpanded,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut(),
+        ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -356,6 +369,7 @@ fun CalendarContent(
                 }
             }
         }
+        }
 
         // ------------------------------ Elevated Scrollable Agenda Panel (below)
         val sheetShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
@@ -409,6 +423,7 @@ fun CalendarContent(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .clickable(enabled = interactive) { listExpanded = !listExpanded }
                     .padding(top = 10.dp, bottom = 6.dp),
                 contentAlignment = Alignment.Center,
             ) {
@@ -417,7 +432,7 @@ fun CalendarContent(
                         .width(38.dp)
                         .height(4.dp)
                         .clip(CircleShape)
-                        .background(Color(0xFF334155))
+                        .background(if (listExpanded) IndigoAccent.copy(alpha = 0.8f) else Color(0xFF334155))
                 )
             }
 
@@ -477,6 +492,34 @@ fun CalendarContent(
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                     )
+                }
+                if (interactive) {
+                    Spacer(Modifier.width(6.dp))
+                    Surface(
+                        onClick = { listExpanded = !listExpanded },
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (listExpanded) IndigoAccent.copy(alpha = 0.22f) else SurfaceField,
+                        border = BorderStroke(1.dp, if (listExpanded) IndigoAccent.copy(alpha = 0.6f) else BorderSlate),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = if (listExpanded) Icons.Filled.ExpandMore else Icons.Filled.ExpandLess,
+                                contentDescription = if (listExpanded) "Show calendar" else "Expand list",
+                                tint = if (listExpanded) Color(0xFFC7D2FE) else Color(0xFF94A3B8),
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Spacer(Modifier.width(2.dp))
+                            Text(
+                                text = if (listExpanded) "Calendar" else "Expand",
+                                color = if (listExpanded) Color(0xFFC7D2FE) else Color(0xFF94A3B8),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
                 }
             }
 
@@ -544,6 +587,7 @@ fun CalendarContent(
                                 onOpen = { onOpenTask(task.id) },
                                 onToggleDone = { onToggleTaskDone(task.id) },
                                 onToggleStar = { onToggleStar(task) },
+                                modifier = Modifier.animateItem(),
                             )
                         }
                         if (completedSelectedTasks.isNotEmpty()) {
@@ -562,6 +606,7 @@ fun CalendarContent(
                                         onOpen = { onOpenTask(task.id) },
                                         onToggleDone = { onToggleTaskDone(task.id) },
                                         onToggleStar = { onToggleStar(task) },
+                                        modifier = Modifier.animateItem(),
                                     )
                                 }
                             }

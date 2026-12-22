@@ -2,6 +2,14 @@
 
 package com.kepler.todo.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -35,6 +43,7 @@ import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Notes
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -43,6 +52,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -50,7 +60,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.font.FontWeight
@@ -106,6 +120,8 @@ fun TaskListScreen(
     val project = projects.firstOrNull { activeView == "proj:${it.id}" }
     val defaultDue = if (activeView == "today") todayIso() else ""
     var quickAddText by rememberSaveable(activeView) { mutableStateOf("") }
+    var quickAddNotes by rememberSaveable(activeView) { mutableStateOf("") }
+    var quickAddDetailsOpen by rememberSaveable(activeView) { mutableStateOf(false) }
     var quickAddDue by rememberSaveable(activeView) { mutableStateOf(defaultDue) }
     var collapsed by remember { mutableStateOf(setOf<String>()) }
     var completedExpanded by rememberSaveable(activeView) { mutableStateOf(false) }
@@ -129,7 +145,7 @@ fun TaskListScreen(
                 id = "",
                 projectId = project?.id,
                 title = title,
-                notes = "",
+                notes = quickAddNotes.trim(),
                 emoji = "",
                 color = "",
                 status = "todo",
@@ -140,18 +156,24 @@ fun TaskListScreen(
             )
         )
         quickAddText = ""
+        quickAddNotes = ""
+        quickAddDetailsOpen = false
         quickAddDue = defaultDue
     }
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 104.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        item(key = "quick-add-$activeView") {
+    Column(modifier = Modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 6.dp),
+        ) {
             QuickAddBar(
                 text = quickAddText,
                 onTextChange = { quickAddText = it },
+                notes = quickAddNotes,
+                onNotesChange = { quickAddNotes = it },
+                detailsOpen = quickAddDetailsOpen,
+                onToggleDetails = { quickAddDetailsOpen = !quickAddDetailsOpen },
                 dueDate = quickAddDue,
                 onSubmit = { submitQuickAdd() },
                 onPickDue = {
@@ -161,7 +183,12 @@ fun TaskListScreen(
             )
         }
 
-        item(key = "group-header-$activeView") {
+        LazyColumn(
+            modifier = Modifier.fillMaxWidth().weight(1f),
+            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 2.dp, bottom = 104.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            item(key = "group-header-$activeView") {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -256,6 +283,7 @@ fun TaskListScreen(
                         onOpen = { onOpenTask(task.id) },
                         onToggleDone = { onToggleTaskDone(task.id) },
                         onToggleStar = { onToggleStar(task) },
+                        modifier = Modifier.animateItem(),
                     )
                 }
             }
@@ -277,10 +305,12 @@ fun TaskListScreen(
                         onOpen = { onOpenTask(task.id) },
                         onToggleDone = { onToggleTaskDone(task.id) },
                         onToggleStar = { onToggleStar(task) },
+                        modifier = Modifier.animateItem(),
                     )
                 }
             }
         }
+    }
     }
 }
 
@@ -288,78 +318,156 @@ fun TaskListScreen(
 private fun QuickAddBar(
     text: String,
     onTextChange: (String) -> Unit,
+    notes: String,
+    onNotesChange: (String) -> Unit,
+    detailsOpen: Boolean,
+    onToggleDetails: () -> Unit,
     dueDate: String,
     onSubmit: () -> Unit,
     onPickDue: () -> Unit,
     onClearDue: () -> Unit,
 ) {
     val due = formatDueLabel(dueDate)
+    var titleFocused by remember { mutableStateOf(false) }
+    var notesFocused by remember { mutableStateOf(false) }
+    val notesFocusRequester = remember { FocusRequester() }
+    val showDetailsAction = titleFocused || notesFocused || text.isNotEmpty() || notes.isNotEmpty() || detailsOpen
+
+    LaunchedEffect(detailsOpen) {
+        if (detailsOpen) {
+            notesFocusRequester.requestFocus()
+        }
+    }
+
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = SurfaceDrawer,
-        border = BorderStroke(1.dp, BorderSlate),
+        border = BorderStroke(1.dp, if (titleFocused || notesFocused) IndigoAccent.copy(alpha = 0.7f) else BorderSlate),
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Row(
-            modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(Icons.Filled.Add, contentDescription = null, tint = Color(0xFF818CF8), modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(8.dp))
-            Box(modifier = Modifier.weight(1f)) {
-                if (text.isEmpty()) {
-                    Text("Add a task...", color = Color(0xFF64748B), fontSize = 13.sp)
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Filled.Add, contentDescription = null, tint = Color(0xFF818CF8), modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Box(modifier = Modifier.weight(1f)) {
+                    if (text.isEmpty()) {
+                        Text("Add a task...", color = Color(0xFF64748B), fontSize = 13.sp)
+                    }
+                    BasicTextField(
+                        value = text,
+                        onValueChange = onTextChange,
+                        singleLine = false,
+                        maxLines = 4,
+                        textStyle = androidx.compose.ui.text.TextStyle(color = Color.White, fontSize = 13.sp, lineHeight = 18.sp),
+                        cursorBrush = SolidColor(IndigoAccent),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = { onSubmit() }),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .onFocusChanged { titleFocused = it.isFocused },
+                    )
                 }
-                BasicTextField(
-                    value = text,
-                    onValueChange = onTextChange,
-                    singleLine = true,
-                    textStyle = androidx.compose.ui.text.TextStyle(color = Color.White, fontSize = 13.sp),
-                    cursorBrush = SolidColor(IndigoAccent),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions(onDone = { onSubmit() }),
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                if (dueDate.isNotBlank()) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(Color(0xFFF59E0B).copy(alpha = 0.14f))
+                            .border(1.dp, Color(0xFFF59E0B).copy(alpha = 0.35f), RoundedCornerShape(9.dp))
+                            .clickable(onClick = onClearDue)
+                            .padding(horizontal = 7.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Filled.CalendarMonth, contentDescription = null, tint = Color(0xFFFCD34D), modifier = Modifier.size(11.dp))
+                        Spacer(Modifier.width(3.dp))
+                        Text(due?.text ?: dueDate, color = Color(0xFFFDE68A), fontSize = 10.sp, maxLines = 1)
+                        Spacer(Modifier.width(3.dp))
+                        Icon(Icons.Filled.Close, contentDescription = "Remove due date", tint = Color(0xFFFDE68A), modifier = Modifier.size(11.dp))
+                    }
+                    Spacer(Modifier.width(4.dp))
+                }
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(9.dp))
+                        .clickable(onClick = onPickDue),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Filled.CalendarMonth, contentDescription = "Due date", tint = Color(0xFF64748B), modifier = Modifier.size(17.dp))
+                }
+                Surface(
+                    onClick = onSubmit,
+                    shape = RoundedCornerShape(10.dp),
+                    color = IndigoAccent,
+                ) {
+                    Text(
+                        text = "Add",
+                        color = Color.White,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                    )
+                }
             }
-            if (dueDate.isNotBlank()) {
+
+            AnimatedVisibility(
+                visible = showDetailsAction,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut(),
+            ) {
                 Row(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(9.dp))
-                        .background(Color(0xFFF59E0B).copy(alpha = 0.14f))
-                        .border(1.dp, Color(0xFFF59E0B).copy(alpha = 0.35f), RoundedCornerShape(9.dp))
-                        .clickable(onClick = onClearDue)
-                        .padding(horizontal = 7.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 12.dp, bottom = 8.dp)
+                        .then(
+                            if (!detailsOpen) {
+                                Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable(onClick = onToggleDetails)
+                            } else {
+                                Modifier
+                            },
+                        )
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                    verticalAlignment = if (detailsOpen) Alignment.Top else Alignment.CenterVertically,
                 ) {
-                    Icon(Icons.Filled.CalendarMonth, contentDescription = null, tint = Color(0xFFFCD34D), modifier = Modifier.size(11.dp))
-                    Spacer(Modifier.width(3.dp))
-                    Text(due?.text ?: dueDate, color = Color(0xFFFDE68A), fontSize = 10.sp, maxLines = 1)
-                    Spacer(Modifier.width(3.dp))
-                    Icon(Icons.Filled.Close, contentDescription = "Remove due date", tint = Color(0xFFFDE68A), modifier = Modifier.size(11.dp))
+                    Icon(
+                        imageVector = Icons.Filled.Notes,
+                        contentDescription = null,
+                        tint = if (detailsOpen) Color(0xFFA5B4FC) else Color(0xFF64748B),
+                        modifier = Modifier
+                            .padding(top = if (detailsOpen) 2.dp else 0.dp)
+                            .size(14.dp),
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    if (!detailsOpen) {
+                        Text(
+                            text = "Details",
+                            color = Color(0xFF94A3B8),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    } else {
+                        Box(modifier = Modifier.weight(1f)) {
+                            if (notes.isEmpty()) {
+                                Text("Add notes or details...", color = Color(0xFF64748B), fontSize = 12.sp)
+                            }
+                            BasicTextField(
+                                value = notes,
+                                onValueChange = onNotesChange,
+                                singleLine = false,
+                                textStyle = androidx.compose.ui.text.TextStyle(color = Color(0xFFCBD5E1), fontSize = 12.sp, lineHeight = 17.sp),
+                                cursorBrush = SolidColor(IndigoAccent),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .focusRequester(notesFocusRequester)
+                                    .onFocusChanged { notesFocused = it.isFocused },
+                            )
+                        }
+                    }
                 }
-                Spacer(Modifier.width(4.dp))
-            }
-            Box(
-                modifier = Modifier
-                    .size(34.dp)
-                    .clip(RoundedCornerShape(9.dp))
-                    .clickable(onClick = onPickDue),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(Icons.Filled.CalendarMonth, contentDescription = "Due date", tint = Color(0xFF64748B), modifier = Modifier.size(17.dp))
-            }
-            Surface(
-                onClick = onSubmit,
-                shape = RoundedCornerShape(10.dp),
-                color = IndigoAccent,
-            ) {
-                Text(
-                    text = "Add",
-                    color = Color.White,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                )
             }
         }
     }
@@ -372,21 +480,31 @@ fun TaskRow(
     onOpen: () -> Unit,
     onToggleDone: () -> Unit,
     onToggleStar: () -> Unit,
+    modifier: Modifier = Modifier,
     compact: Boolean = false,
 ) {
     val col = getColor(task.color.ifBlank { project?.color ?: "indigo" })
     val done = task.status == "done"
-    val status = getStatusMeta(task.status)
     val priority = getPriorityMeta(task.priority)
     val due = formatDueLabel(task.dueDate)
     val subDone = task.subtasks.count { it.done }
+    val rowAlpha by animateFloatAsState(
+        targetValue = if (done) 0.72f else 1f,
+        animationSpec = tween(durationMillis = 220),
+        label = "task-row-alpha",
+    )
+    val titleColor by animateColorAsState(
+        targetValue = if (done) Color(0xFF64748B) else Color(0xFFF1F5F9),
+        animationSpec = tween(durationMillis = 220),
+        label = "task-title-color",
+    )
 
     Surface(
         onClick = onOpen,
         shape = RoundedCornerShape(16.dp),
         color = SurfaceDrawer,
         border = BorderStroke(1.dp, col.border.copy(alpha = 0.45f)),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().alpha(rowAlpha),
     ) {
         Row(
             modifier = Modifier.height(IntrinsicSize.Min),
@@ -416,7 +534,7 @@ fun TaskRow(
                     }
                     Text(
                         text = task.title,
-                        color = if (done) Color(0xFF64748B) else Color(0xFFF1F5F9),
+                        color = titleColor,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                         textDecoration = if (done) TextDecoration.LineThrough else TextDecoration.None,
@@ -426,6 +544,23 @@ fun TaskRow(
                     )
                 }
                 if (!compact) {
+                    if (task.notes.isNotBlank()) {
+                        val notePreview = remember(task.notes) {
+                            val normalized = task.notes.trim().replace(Regex("\\s+"), " ")
+                            if (normalized.length > NOTE_PREVIEW_MAX_CHARS) {
+                                normalized.take(NOTE_PREVIEW_MAX_CHARS).trimEnd() + "..."
+                            } else normalized
+                        }
+                        Text(
+                            text = notePreview,
+                            color = Color(0xFF94A3B8),
+                            fontSize = 11.sp,
+                            lineHeight = 15.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
+                    }
                     FlowRow(
                         modifier = Modifier.padding(top = 7.dp),
                         horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -486,23 +621,6 @@ fun TaskRow(
                                 borderColor = BorderSlate,
                             )
                         }
-                    }
-                    if (task.notes.isNotBlank()) {
-                        val notePreview = remember(task.notes) {
-                            val normalized = task.notes.trim().replace(Regex("\\s+"), " ")
-                            if (normalized.length > NOTE_PREVIEW_MAX_CHARS) {
-                                normalized.take(NOTE_PREVIEW_MAX_CHARS).trimEnd() + "..."
-                            } else normalized
-                        }
-                        Text(
-                            text = notePreview,
-                            color = Color(0xFF94A3B8),
-                            fontSize = 11.sp,
-                            lineHeight = 15.sp,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(top = 6.dp),
-                        )
                     }
                 }
             }
