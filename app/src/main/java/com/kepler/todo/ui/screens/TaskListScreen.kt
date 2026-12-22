@@ -188,7 +188,7 @@ fun TaskListScreen(
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = if (q.isNotEmpty()) "No tasks match \"${search.trim()}\"." else "No tasks here yet. Add one above.",
+                        text = if (search.isNotBlank()) "No tasks match \"${search.trim()}\"." else "No tasks here yet. Add one above.",
                         color = Color(0xFF64748B),
                         fontSize = 12.sp,
                     )
