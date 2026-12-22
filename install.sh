@@ -111,6 +111,7 @@ select_device(){
 if ((UNINSTALL)); then select_device; if ((PURGE)); then adb_cmd shell pm clear "$APP_ID" >/dev/null 2>&1 || true; fi; adb_cmd uninstall "$APP_ID"; exit; fi
 if [[ "$BUILD_TYPE" == release ]]; then TASK=assembleRelease; APK_DIR="$ROOT_DIR/app/build/outputs/apk/release"; APK="$APK_DIR/app-release.apk"; else TASK=assembleDebug; APK_DIR="$ROOT_DIR/app/build/outputs/apk/debug"; APK="$APK_DIR/app-debug.apk"; fi
 if ((!NO_BUILD)); then [[ -x "$ROOT_DIR/gradlew" ]] || die "Gradle wrapper missing."; [[ -n "$SDK_DIR" ]] && export ANDROID_HOME="${ANDROID_HOME:-$SDK_DIR}"; log "Building $BUILD_TYPE APK"; (cd "$ROOT_DIR" && ./gradlew "$TASK" --no-daemon); fi
+if [[ "$BUILD_TYPE" == release && ! -f "$APK" && -f "$APK_DIR/app-release-unsigned.apk" ]]; then APK="$APK_DIR/app-release-unsigned.apk"; fi
 [[ -f "$APK" ]] || die "APK not found: $APK"
 if [[ "$BUILD_TYPE" == release && "$APK" == *unsigned.apk ]]; then
   [[ -n "$OUT_DIR" ]] && log "Exporting unsigned release APK; sign it with apksigner before installing."

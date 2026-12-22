@@ -22,12 +22,18 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -48,6 +54,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -56,11 +63,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.sp
 import com.kepler.todo.data.Project
 import com.kepler.todo.data.Task
@@ -104,6 +113,41 @@ fun TaskDetailSheet(
     var notes by remember(task.id) { mutableStateOf(task.notes) }
     var newSubtask by remember(task.id) { mutableStateOf("") }
     var newTag by remember(task.id) { mutableStateOf("") }
+    var tagFieldFocused by remember(task.id) { mutableStateOf(false) }
+
+    val scrollState = rememberScrollState()
+    val dismissThresholdPx = with(LocalDensity.current) { 140.dp.toPx() }
+    var overscrollY by remember { mutableFloatStateOf(0f) }
+    val sheetScrollGuard = remember(scrollState, dismissThresholdPx) {
+        object : NestedScrollConnection {
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (source != NestedScrollSource.UserInput) return Offset.Zero
+                if (scrollState.value > 0) {
+                    overscrollY = 0f
+                    return Offset.Zero
+                }
+                if (available.y > 0f) {
+                    val next = overscrollY + available.y
+                    return if (next <= dismissThresholdPx) {
+                        overscrollY = next
+                        Offset(0f, available.y)
+                    } else {
+                        val absorbed = (dismissThresholdPx - overscrollY).coerceAtLeast(0f)
+                        overscrollY = dismissThresholdPx
+                        Offset(0f, absorbed)
+                    }
+                }
+                if (available.y < 0f && overscrollY > 0f) overscrollY = (overscrollY + available.y).coerceAtLeast(0f)
+                return Offset.Zero
+            }
+
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                val shouldBlock = available.y > 0f && overscrollY < dismissThresholdPx
+                overscrollY = 0f
+                return if (shouldBlock) Velocity(0f, available.y) else Velocity.Zero
+            }
+        }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -116,62 +160,64 @@ fun TaskDetailSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .fillMaxHeight(0.94f)
-                .verticalScroll(rememberScrollState())
+                .nestedScroll(sheetScrollGuard)
+                .verticalScroll(scrollState)
                 .padding(horizontal = 16.dp)
                 .padding(top = 10.dp, bottom = 20.dp)
                 .navigationBarsPadding()
                 .imePadding(),
         ) {
-            // Header: emoji + title + star + close
-            Row(verticalAlignment = Alignment.Top) {
-                Box(
-                    modifier = Modifier
-                        .size(42.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(SurfaceField)
-                        .border(1.dp, BorderSlate, RoundedCornerShape(12.dp))
-                        .clickable {
-                            onPickEmoji(
-                                { emoji -> onUpdate(task.copy(emoji = emoji)) },
-                                { onUpdate(task.copy(emoji = "")) },
-                            )
-                        },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (task.emoji.isBlank()) {
-                        Icon(Icons.Filled.Add, contentDescription = "Set task emoji", tint = Color(0xFF64748B), modifier = Modifier.size(17.dp))
-                    } else {
-                        Text(task.emoji, fontSize = 20.sp)
+            // Header layer 1: actions. Layer 2: task icon and title.
+            Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { onUpdate(task.copy(starred = !task.starred)) }) {
+                        Icon(
+                            imageVector = if (task.starred) Icons.Filled.Star else Icons.Filled.StarBorder,
+                            contentDescription = if (task.starred) "Unstar task" else "Star task",
+                            tint = if (task.starred) Color(0xFFFBBF24) else Color(0xFF64748B),
+                            modifier = Modifier.size(21.dp),
+                        )
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Filled.Close, contentDescription = "Close details", tint = Color(0xFF94A3B8), modifier = Modifier.size(21.dp))
                     }
                 }
-                Spacer(Modifier.width(8.dp))
-                OutlinedTextField(
-                    value = title,
-                    onValueChange = { value ->
-                        title = value
-                        if (value.isNotBlank()) onUpdate(task.copy(title = value))
-                    },
-                    modifier = Modifier.weight(1f),
-                    textStyle = TextStyle(color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, lineHeight = 20.sp),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = IndigoAccent,
-                        unfocusedBorderColor = BorderSlate,
-                        focusedContainerColor = SurfaceField,
-                        unfocusedContainerColor = SurfaceField,
-                        cursorColor = IndigoAccent,
-                    ),
-                )
-                IconButton(onClick = { onUpdate(task.copy(starred = !task.starred)) }) {
-                    Icon(
-                        imageVector = if (task.starred) Icons.Filled.Star else Icons.Filled.StarBorder,
-                        contentDescription = if (task.starred) "Unstar task" else "Star task",
-                        tint = if (task.starred) Color(0xFFFBBF24) else Color(0xFF64748B),
-                        modifier = Modifier.size(20.dp),
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(SurfaceField)
+                            .border(1.dp, BorderSlate, RoundedCornerShape(12.dp))
+                            .clickable {
+                                onPickEmoji(
+                                    { emoji -> onUpdate(task.copy(emoji = emoji)) },
+                                    { onUpdate(task.copy(emoji = "")) },
+                                )
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (task.emoji.isBlank()) Icon(Icons.Filled.Add, contentDescription = "Set task emoji", tint = Color(0xFF64748B), modifier = Modifier.size(18.dp))
+                        else Text(task.emoji, fontSize = 21.sp)
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    OutlinedTextField(
+                        value = title,
+                        onValueChange = { value ->
+                            title = value
+                            if (value.isNotBlank()) onUpdate(task.copy(title = value))
+                        },
+                        modifier = Modifier.weight(1f),
+                        textStyle = TextStyle(color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, lineHeight = 20.sp),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = IndigoAccent,
+                            unfocusedBorderColor = BorderSlate,
+                            focusedContainerColor = SurfaceField,
+                            unfocusedContainerColor = SurfaceField,
+                            cursorColor = IndigoAccent,
+                        ),
                     )
-                }
-                IconButton(onClick = onDismiss) {
-                    Icon(Icons.Filled.Close, contentDescription = "Close details", tint = Color(0xFF94A3B8), modifier = Modifier.size(20.dp))
                 }
             }
 
@@ -347,6 +393,7 @@ fun TaskDetailSheet(
                     BasicTextField(
                         value = newTag,
                         onValueChange = { newTag = it },
+                        modifier = Modifier.onFocusChanged { tagFieldFocused = it.isFocused },
                         singleLine = true,
                         textStyle = TextStyle(color = Color.White, fontSize = 11.sp),
                         cursorBrush = SolidColor(IndigoAccent),
@@ -359,8 +406,8 @@ fun TaskDetailSheet(
                             newTag = ""
                         }),
                         decorationBox = { inner ->
-                            Box(modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)) {
-                                if (newTag.isEmpty()) Text("+ tag", color = Color(0xFF64748B), fontSize = 11.sp)
+                            Box(modifier = Modifier.widthIn(min = 52.dp).padding(horizontal = 12.dp, vertical = 7.dp)) {
+                                if (newTag.isEmpty() && !tagFieldFocused) Text("+ tag", color = Color(0xFF64748B), fontSize = 11.sp)
                                 inner()
                             }
                         },

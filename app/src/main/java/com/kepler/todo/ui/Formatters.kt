@@ -61,6 +61,19 @@ fun tasksForView(tasks: List<Task>, activeView: String, today: LocalDate = Local
     }
 }
 
+fun completedTasksForView(tasks: List<Task>, activeView: String, today: LocalDate = LocalDate.now()): List<Task> {
+    val todayStr = today.toIso()
+    return when {
+        activeView == SmartView.TODAY.id -> tasks.filter { it.dueDate.isNotBlank() && it.dueDate <= todayStr && it.status == "done" }
+        activeView == SmartView.INBOX.id -> tasks.filter { it.projectId == null && it.status == "done" }
+        activeView == SmartView.STARRED.id -> tasks.filter { it.starred && it.status == "done" }
+        activeView == SmartView.ALL.id -> tasks.filter { it.status == "done" }
+        activeView.startsWith("proj:") -> tasks.filter { it.projectId == activeView.removePrefix("proj:") && it.status == "done" }
+        activeView.startsWith("tag:") -> tasks.filter { it.tags.contains(activeView.removePrefix("tag:")) && it.status == "done" }
+        else -> emptyList()
+    }.sortedByDescending { it.updatedAt }
+}
+
 fun filterTasks(tasks: List<Task>, query: String, projects: List<Project> = emptyList()): List<Task> {
     val q = query.trim().lowercase()
     if (q.isEmpty()) return tasks

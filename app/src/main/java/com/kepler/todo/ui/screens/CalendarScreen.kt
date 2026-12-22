@@ -35,6 +35,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -168,6 +169,9 @@ fun CalendarContent(
         tasks.filter { it.dueDate.isNotBlank() }.groupBy { it.dueDate }
     }
     val selectedTasks = tasksByDay[selectedDate].orEmpty()
+    val activeSelectedTasks = selectedTasks.filter { it.status != "done" }
+    val completedSelectedTasks = selectedTasks.filter { it.status == "done" }
+    var completedExpanded by rememberSaveable(selectedDate) { mutableStateOf(false) }
 
     Column(modifier = modifier.fillMaxSize()) {
         // Month header
@@ -351,7 +355,7 @@ fun CalendarContent(
                 contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 96.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                items(selectedTasks, key = { it.id }) { task ->
+                items(activeSelectedTasks, key = { it.id }) { task ->
                     TaskRow(
                         task = task,
                         project = projects.firstOrNull { it.id == task.projectId },
@@ -359,6 +363,26 @@ fun CalendarContent(
                         onToggleDone = { onToggleTaskDone(task.id) },
                         onToggleStar = { onToggleStar(task) },
                     )
+                }
+                if (completedSelectedTasks.isNotEmpty()) {
+                    item(key = "cal-completed-accordion-$selectedDate") {
+                        CompletedTasksAccordionHeader(
+                            count = completedSelectedTasks.size,
+                            expanded = completedExpanded,
+                            onToggle = { completedExpanded = !completedExpanded },
+                        )
+                    }
+                    if (completedExpanded) {
+                        items(completedSelectedTasks, key = { "cal-done-${it.id}" }) { task ->
+                            TaskRow(
+                                task = task,
+                                project = projects.firstOrNull { it.id == task.projectId },
+                                onOpen = { onOpenTask(task.id) },
+                                onToggleDone = { onToggleTaskDone(task.id) },
+                                onToggleStar = { onToggleStar(task) },
+                            )
+                        }
+                    }
                 }
             }
         } else {

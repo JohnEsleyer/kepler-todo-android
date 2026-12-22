@@ -69,6 +69,7 @@ import com.kepler.todo.ui.PRIORITY_META
 import com.kepler.todo.ui.PRIORITY_IDS
 import com.kepler.todo.ui.STATUS_META
 import com.kepler.todo.ui.STATUS_IDS
+import com.kepler.todo.ui.SmartView
 import com.kepler.todo.ui.SurfaceDrawer
 import com.kepler.todo.ui.SurfaceField
 import com.kepler.todo.ui.components.DropdownOption
@@ -76,6 +77,7 @@ import com.kepler.todo.ui.components.KeplerDropdown
 import com.kepler.todo.ui.components.TaskCheckbox
 import com.kepler.todo.ui.formatDueLabel
 import com.kepler.todo.ui.filterTasks
+import com.kepler.todo.ui.completedTasksForView
 import com.kepler.todo.ui.groupTasks
 import com.kepler.todo.ui.getColor
 import com.kepler.todo.ui.getPriorityMeta
@@ -106,8 +108,17 @@ fun TaskListScreen(
     var quickAddText by rememberSaveable(activeView) { mutableStateOf("") }
     var quickAddDue by rememberSaveable(activeView) { mutableStateOf(defaultDue) }
     var collapsed by remember { mutableStateOf(setOf<String>()) }
+    var completedExpanded by rememberSaveable(activeView) { mutableStateOf(false) }
 
-    val filtered = remember(tasks, search, projects) { filterTasks(tasks, search, projects) }
+    val isCompletedView = activeView == SmartView.COMPLETED.id
+    val activeTasks = remember(tasks, isCompletedView) {
+        if (isCompletedView) tasks else tasks.filter { it.status != "done" }
+    }
+    val completedForView = remember(allTasks, activeView, isCompletedView) {
+        if (isCompletedView) emptyList() else completedTasksForView(allTasks, activeView)
+    }
+    val filtered = remember(activeTasks, search, projects) { filterTasks(activeTasks, search, projects) }
+    val filteredCompleted = remember(completedForView, search, projects) { filterTasks(completedForView, search, projects) }
     val groups = remember(filtered, groupBy, projects) { groupTasks(filtered, groupBy, projects) }
 
     fun submitQuickAdd() {
@@ -159,7 +170,10 @@ fun TaskListScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
-                    text = "${filtered.size} task${if (filtered.size == 1) "" else "s"}",
+                    text = buildString {
+                        append("${filtered.size} task${if (filtered.size == 1) "" else "s"}")
+                        if (!isCompletedView && filteredCompleted.isNotEmpty()) append(" · ${filteredCompleted.size} done")
+                    },
                     color = Color(0xFF64748B),
                     fontSize = 11.sp,
                     modifier = Modifier.padding(start = 4.dp),
@@ -179,7 +193,7 @@ fun TaskListScreen(
             }
         }
 
-        if (groups.isEmpty()) {
+        if (groups.isEmpty() && filteredCompleted.isEmpty()) {
             item(key = "empty-$activeView") {
                 Box(
                     modifier = Modifier
@@ -239,6 +253,27 @@ fun TaskListScreen(
                     TaskRow(
                         task = task,
                         project = proj,
+                        onOpen = { onOpenTask(task.id) },
+                        onToggleDone = { onToggleTaskDone(task.id) },
+                        onToggleStar = { onToggleStar(task) },
+                    )
+                }
+            }
+        }
+
+        if (!isCompletedView && filteredCompleted.isNotEmpty()) {
+            item(key = "completed-accordion-$activeView") {
+                CompletedTasksAccordionHeader(
+                    count = filteredCompleted.size,
+                    expanded = completedExpanded,
+                    onToggle = { completedExpanded = !completedExpanded },
+                )
+            }
+            if (completedExpanded) {
+                items(filteredCompleted, key = { "done-${it.id}" }) { task ->
+                    TaskRow(
+                        task = task,
+                        project = projects.firstOrNull { it.id == task.projectId },
                         onOpen = { onOpenTask(task.id) },
                         onToggleDone = { onToggleTaskDone(task.id) },
                         onToggleStar = { onToggleStar(task) },
@@ -452,6 +487,23 @@ fun TaskRow(
                             )
                         }
                     }
+                    if (task.notes.isNotBlank()) {
+                        val notePreview = remember(task.notes) {
+                            val normalized = task.notes.trim().replace(Regex("\\s+"), " ")
+                            if (normalized.length > NOTE_PREVIEW_MAX_CHARS) {
+                                normalized.take(NOTE_PREVIEW_MAX_CHARS).trimEnd() + "..."
+                            } else normalized
+                        }
+                        Text(
+                            text = notePreview,
+                            color = Color(0xFF94A3B8),
+                            fontSize = 11.sp,
+                            lineHeight = 15.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(top = 6.dp),
+                        )
+                    }
                 }
             }
             IconButton(onClick = onToggleStar, modifier = Modifier.size(38.dp)) {
@@ -492,5 +544,47 @@ fun MiniChip(
             Spacer(Modifier.width(4.dp))
         }
         Text(text = text, color = foreground, fontSize = 9.5.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+    }
+}
+
+private const val NOTE_PREVIEW_MAX_CHARS = 90
+
+@Composable
+fun CompletedTasksAccordionHeader(
+    count: Int,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+) {
+    val completedColor = getColor("emerald").hex
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onToggle)
+            .padding(start = 4.dp, top = 12.dp, bottom = 4.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+            contentDescription = if (expanded) "Hide completed tasks" else "Show completed tasks",
+            tint = Color(0xFF64748B),
+            modifier = Modifier.size(16.dp),
+        )
+        Spacer(Modifier.width(4.dp))
+        Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = completedColor.copy(alpha = 0.14f),
+            border = BorderStroke(1.dp, completedColor.copy(alpha = 0.35f)),
+        ) {
+            Text(
+                text = "Completed",
+                color = completedColor,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        Text(text = "$count", color = Color(0xFF64748B), fontSize = 11.sp)
     }
 }

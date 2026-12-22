@@ -9,6 +9,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -17,8 +18,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -86,7 +89,7 @@ fun formatBytes(bytes: Long): String = when {
 @Composable
 private fun DialogCard(
     onDismiss: (() -> Unit)?,
-    content: @Composable () -> Unit,
+    content: @Composable ColumnScope.() -> Unit,
 ) {
     Dialog(
         onDismissRequest = { onDismiss?.invoke() },
@@ -99,14 +102,16 @@ private fun DialogCard(
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp)
+                .padding(horizontal = 14.dp, vertical = 20.dp)
+                .statusBarsPadding()
+                .navigationBarsPadding()
                 .imePadding(),
             shape = RoundedCornerShape(22.dp),
             color = SurfaceDrawer,
             border = BorderStroke(1.dp, Color(0xFF334155)),
             shadowElevation = 24.dp,
         ) {
-            content()
+            Column(modifier = Modifier.fillMaxWidth()) { content() }
         }
     }
 }
@@ -214,7 +219,7 @@ fun SettingsDialog(
         )
         Column(
             modifier = Modifier
-                .heightIn(max = 620.dp)
+                .weight(1f, fill = false)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 18.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp),
@@ -440,7 +445,7 @@ fun DeviceTransferDialog(
         )
         Column(
             modifier = Modifier
-                .heightIn(max = 600.dp)
+                .weight(1f, fill = false)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 18.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -477,8 +482,10 @@ fun DeviceTransferDialog(
                         singleLine = true,
                         enabled = !transferring,
                         placeholder = { Text("192.168.1.20", color = Color(0xFF64748B), fontSize = 12.sp) },
+                        textStyle = TextStyle(color = Color.White, fontSize = 12.sp, fontFamily = FontFamily.Monospace),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                         shape = RoundedCornerShape(12.dp),
+                        colors = darkFieldColors(),
                     )
                     Surface(
                         onClick = { onTransferAddress(manualAddress.trim(), LanSyncService.HTTP_PORT) },
