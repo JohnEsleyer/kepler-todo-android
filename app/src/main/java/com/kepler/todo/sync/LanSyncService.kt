@@ -129,12 +129,13 @@ class LanSyncService(
     // -------------------------------------------------------------- Discovery
 
     private suspend fun runDiscoveryResponder() {
-        val wifi = appContext.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
-        val multicastLock = wifi?.createMulticastLock("kepler-todo-discovery")?.apply {
-            setReferenceCounted(false)
-            acquire()
-        }
+        var multicastLock: WifiManager.MulticastLock? = null
         try {
+            val wifi = appContext.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+            multicastLock = wifi?.createMulticastLock("kepler-todo-discovery")?.apply {
+                setReferenceCounted(false)
+                acquire()
+            }
             val socket = DatagramSocket(null).apply {
                 reuseAddress = true
                 broadcast = true

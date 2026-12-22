@@ -39,9 +39,9 @@ class TodoDatabase(private val context: Context) {
         )
         db = opened
         try {
-            opened.execSQL("PRAGMA foreign_keys = ON;")
-            opened.execSQL("PRAGMA journal_mode = WAL;")
-            opened.execSQL("PRAGMA busy_timeout = 5000;")
+            opened.setForeignKeyConstraintsEnabled(true)
+            opened.enableWriteAheadLogging()
+            opened.rawQuery("PRAGMA busy_timeout = 5000;", null).use { it.moveToFirst() }
             migrateLocked(opened)
             seedIfEmptyLocked(opened)
         } catch (e: Exception) {
@@ -610,7 +610,7 @@ class TodoDatabase(private val context: Context) {
         } catch (_: Exception) {
             // Fallback for older Android SQLite versions: checkpoint WAL, then copy.
             if (outFile.exists()) outFile.delete()
-            database.execSQL("PRAGMA wal_checkpoint(TRUNCATE);")
+            database.rawQuery("PRAGMA wal_checkpoint(TRUNCATE);", null).use { it.moveToFirst() }
             dbFile.inputStream().use { input ->
                 outFile.outputStream().use { output -> input.copyTo(output) }
             }
