@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Deep-blue tone from the Kepler Todo icon; used behind the adaptive foreground. -->
+    <color name="ic_launcher_background">#071A45</color>
+    <color name="kepler_space_black">#030712</color>
+</resources>
