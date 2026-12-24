@@ -197,18 +197,36 @@ fun SidebarContent(
                             modifier = Modifier.weight(1f),
                         )
                         val badgeShape = RoundedCornerShape(6.dp)
+                        val badgeBg = when {
+                            view.alert -> Color(0xFFF43F5E).copy(alpha = 0.25f)
+                            view.count == 0 -> Color(0xFF1E293B).copy(alpha = 0.55f)
+                            active -> col.hex.copy(alpha = 0.28f)
+                            else -> col.hex.copy(alpha = 0.18f)
+                        }
+                        val badgeBorder = when {
+                            view.alert -> Color(0xFFFB7185).copy(alpha = 0.75f)
+                            view.count == 0 -> Color(0xFF334155)
+                            active -> col.hex
+                            else -> col.hex.copy(alpha = 0.55f)
+                        }
+                        val badgeText = when {
+                            view.alert -> Color(0xFFFFE4E6)
+                            view.count == 0 -> Color(0xFF94A3B8)
+                            active -> Color.White
+                            else -> col.text
+                        }
                         Box(
                             modifier = Modifier
                                 .clip(badgeShape)
-                                .background(if (view.alert) Color(0xFFF43F5E).copy(alpha = 0.15f) else Color(0xFF020617).copy(alpha = 0.7f))
-                                .border(1.dp, if (view.alert) Color(0xFFF43F5E).copy(alpha = 0.4f) else Color(0xFF1E293B), badgeShape)
-                                .padding(horizontal = 6.dp, vertical = 1.dp),
+                                .background(badgeBg)
+                                .border(1.dp, badgeBorder, badgeShape)
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
                         ) {
                             Text(
                                 text = view.count.toString(),
-                                color = if (view.alert) Color(0xFFFDA4AF) else Color(0xFF64748B),
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Medium,
+                                color = badgeText,
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Bold,
                             )
                         }
                     }
@@ -290,8 +308,20 @@ fun SidebarContent(
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Medium,
                                 )
-                                Spacer(Modifier.width(4.dp))
-                                Text(text = count.toString(), color = Color(0xFF64748B), fontSize = 9.sp)
+                                Spacer(Modifier.width(5.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(Color.Black.copy(alpha = 0.3f))
+                                        .padding(horizontal = 4.dp, vertical = 1.dp),
+                                ) {
+                                    Text(
+                                        text = count.toString(),
+                                        color = if (active) Color.White else col.text,
+                                        fontSize = 9.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
                             }
                         }
                     }
@@ -311,8 +341,9 @@ fun SidebarContent(
             Spacer(Modifier.width(8.dp))
             Text(
                 text = "$totalDone completed · ${tasks.size} total",
-                color = Color(0xFF64748B),
+                color = Color(0xFFCBD5E1),
                 fontSize = 10.5.sp,
+                fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.weight(1f),
             )
         }
@@ -373,14 +404,29 @@ private fun SidebarProjectRow(
         IconButton(onClick = { onEditProject(project) }, modifier = Modifier.size(26.dp)) {
             Icon(Icons.Filled.Settings, contentDescription = "Project settings", tint = Color(0xFF64748B), modifier = Modifier.size(13.dp))
         }
+        val projBadgeBg = when {
+            openCount == 0 -> Color(0xFF1E293B).copy(alpha = 0.55f)
+            active -> col.hex.copy(alpha = 0.28f)
+            else -> col.hex.copy(alpha = 0.18f)
+        }
+        val projBadgeBorder = when {
+            openCount == 0 -> Color(0xFF334155)
+            active -> col.hex
+            else -> col.hex.copy(alpha = 0.55f)
+        }
+        val projBadgeText = when {
+            openCount == 0 -> Color(0xFF94A3B8)
+            active -> Color.White
+            else -> col.text
+        }
         Box(
             modifier = Modifier
                 .clip(RoundedCornerShape(6.dp))
-                .background(Color(0xFF020617).copy(alpha = 0.7f))
-                .border(1.dp, SurfaceField, RoundedCornerShape(6.dp))
-                .padding(horizontal = 5.dp, vertical = 1.dp),
+                .background(projBadgeBg)
+                .border(1.dp, projBadgeBorder, RoundedCornerShape(6.dp))
+                .padding(horizontal = 6.dp, vertical = 2.dp),
         ) {
-            Text(openCount.toString(), color = Color(0xFF64748B), fontSize = 10.sp)
+            Text(openCount.toString(), color = projBadgeText, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
         }
         Spacer(Modifier.width(2.dp))
     }

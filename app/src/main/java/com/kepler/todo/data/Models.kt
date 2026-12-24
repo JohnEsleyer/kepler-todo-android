@@ -33,6 +33,7 @@ data class Task(
     val status: String,
     val priority: String,
     val dueDate: String,
+    val dueTime: String = "",
     val starred: Boolean,
     val tags: List<String>,
     val position: Int,
@@ -67,6 +68,7 @@ data class SaveTaskInput(
     val status: String,
     val priority: String,
     val dueDate: String,
+    val dueTime: String = "",
     val starred: Boolean,
     val tags: List<String>,
 )
@@ -135,6 +137,7 @@ fun Task.toInput(): SaveTaskInput = SaveTaskInput(
     status = status,
     priority = priority,
     dueDate = dueDate,
+    dueTime = dueTime,
     starred = starred,
     tags = tags,
 )

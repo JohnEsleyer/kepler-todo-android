@@ -101,7 +101,12 @@ import kotlinx.coroutines.launch
 
 private data class ProjectDialogRequest(val project: Project?)
 private data class EmojiRequest(val onSelect: (String) -> Unit, val onClear: (() -> Unit)? = null)
-private data class DateRequest(val title: String, val initialDate: String, val onPicked: (String) -> Unit)
+private data class DateRequest(
+    val title: String,
+    val initialDate: String,
+    val initialTime: String = "",
+    val onPicked: (String, String) -> Unit,
+)
 private data class ConfirmRequest(
     val title: String,
     val message: String,
@@ -174,6 +179,13 @@ fun KeplerApp(vm: KeplerViewModel = viewModel()) {
 
     BackHandler(enabled = drawerState.isOpen) {
         scope.launch { drawerState.close() }
+    }
+
+    val showMessage: (String) -> Unit = { message ->
+        scope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            launch { snackbarHostState.showSnackbar(message) }
+        }
     }
 
     val selectView: (String) -> Unit = { view ->
@@ -382,6 +394,7 @@ fun KeplerApp(vm: KeplerViewModel = viewModel()) {
                         onOpenTask = { selectedTaskId = it },
                         onToggleTaskDone = vm::toggleTaskDone,
                         onToggleStar = { vm.toggleTaskStar(it.id) },
+                        onDeleteTask = { vm.deleteTask(it) },
                     )
                     else -> TaskListScreen(
                         activeView = activeView,
@@ -395,9 +408,11 @@ fun KeplerApp(vm: KeplerViewModel = viewModel()) {
                         onOpenTask = { selectedTaskId = it },
                         onToggleTaskDone = vm::toggleTaskDone,
                         onToggleStar = { vm.toggleTaskStar(it.id) },
-                        onRequestDate = { initial, onPicked ->
-                            dateRequest = DateRequest("Due Date", initial, onPicked)
+                        onDeleteTask = { vm.deleteTask(it) },
+                        onRequestDate = { initialDate, initialTime, onPicked ->
+                            dateRequest = DateRequest("Due Date & Time", initialDate, initialTime, onPicked)
                         },
+                        onMessage = showMessage,
                     )
                 }
             }
@@ -418,7 +433,9 @@ fun KeplerApp(vm: KeplerViewModel = viewModel()) {
             onToggleSubtask = { subtaskId, done -> vm.toggleSubtask(selectedTask.id, subtaskId, done) },
             onDeleteSubtask = { subtaskId -> vm.deleteSubtask(selectedTask.id, subtaskId) },
             onPickEmoji = { onSelect, onClear -> emojiRequest = EmojiRequest(onSelect, onClear) },
-            onRequestDate = { initial, onPicked -> dateRequest = DateRequest("Due Date", initial, onPicked) },
+            onRequestDate = { initialDate, initialTime, onPicked ->
+                dateRequest = DateRequest("Due Date & Time", initialDate, initialTime, onPicked)
+            },
         )
     }
 
@@ -470,10 +487,11 @@ fun KeplerApp(vm: KeplerViewModel = viewModel()) {
         CalendarPickerDialog(
             title = request.title,
             initialDate = request.initialDate,
+            initialTime = request.initialTime,
             tasks = tasks,
             projects = projects,
-            onPicked = { iso ->
-                request.onPicked(iso)
+            onPicked = { iso, time ->
+                request.onPicked(iso, time)
                 dateRequest = null
             },
             onDismiss = { dateRequest = null },

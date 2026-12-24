@@ -2,6 +2,8 @@
 
 package com.kepler.todo.ui.screens
 
+import android.app.TimePickerDialog
+import android.text.format.DateFormat
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -41,6 +43,7 @@ import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -63,6 +66,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -86,7 +90,9 @@ import com.kepler.todo.ui.components.KeplerDropdown
 import com.kepler.todo.ui.components.SectionLabel
 import com.kepler.todo.ui.components.TaskCheckbox
 import com.kepler.todo.ui.formatDueLabel
+import com.kepler.todo.ui.formatTimeLabel
 import com.kepler.todo.ui.getColor
+import com.kepler.todo.ui.parseHourMinute
 
 @Composable
 fun TaskDetailSheet(
@@ -100,12 +106,13 @@ fun TaskDetailSheet(
     onToggleSubtask: (String, Boolean) -> Unit,
     onDeleteSubtask: (String) -> Unit,
     onPickEmoji: (onSelect: (String) -> Unit, onClear: (() -> Unit)?) -> Unit,
-    onRequestDate: (initialDate: String, onPicked: (String) -> Unit) -> Unit,
+    onRequestDate: (initialDate: String, initialTime: String, onPicked: (String, String) -> Unit) -> Unit,
 ) {
+    val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val project = projects.firstOrNull { it.id == task.projectId }
     val col = getColor(task.color.ifBlank { project?.color ?: "indigo" })
-    val due = formatDueLabel(task.dueDate)
+    val due = formatDueLabel(task.dueDate, task.dueTime)
     val stDone = task.subtasks.count { it.done }
     val stPct = if (task.subtasks.isEmpty()) 0 else stDone * 100 / task.subtasks.size
 
@@ -178,6 +185,25 @@ fun TaskDetailSheet(
                             modifier = Modifier.size(21.dp),
                         )
                     }
+                    Surface(
+                        onClick = {
+                            onDelete()
+                            onDismiss()
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        color = Color(0xFFF43F5E).copy(alpha = 0.16f),
+                        border = BorderStroke(1.dp, Color(0xFFF43F5E).copy(alpha = 0.5f)),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Filled.Delete, contentDescription = "Delete task", tint = Color(0xFFFECDD3), modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Delete", color = Color(0xFFFECDD3), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    Spacer(Modifier.width(2.dp))
                     IconButton(onClick = onDismiss) {
                         Icon(Icons.Filled.Close, contentDescription = "Close details", tint = Color(0xFF94A3B8), modifier = Modifier.size(21.dp))
                     }
@@ -306,8 +332,11 @@ fun TaskDetailSheet(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Surface(
                             onClick = {
-                                onRequestDate(task.dueDate.ifBlank { com.kepler.todo.ui.todayIso() }) { picked ->
-                                    onUpdate(task.copy(dueDate = picked))
+                                onRequestDate(
+                                    task.dueDate.ifBlank { com.kepler.todo.ui.todayIso() },
+                                    task.dueTime,
+                                ) { pickedDate, pickedTime ->
+                                    onUpdate(task.copy(dueDate = pickedDate, dueTime = if (pickedDate.isBlank()) "" else pickedTime))
                                 }
                             },
                             shape = RoundedCornerShape(10.dp),
@@ -323,7 +352,7 @@ fun TaskDetailSheet(
                                 Spacer(Modifier.width(6.dp))
                                 Text(
                                     text = when {
-                                        due != null -> "${due.text} · ${task.dueDate}"
+                                        due != null -> "${due.dateText} · ${task.dueDate}"
                                         else -> "Pick date..."
                                     },
                                     color = if (due != null) Color(0xFFE2E8F0) else Color(0xFF94A3B8),
@@ -334,10 +363,65 @@ fun TaskDetailSheet(
                         }
                         if (task.dueDate.isNotBlank()) {
                             IconButton(
-                                onClick = { onUpdate(task.copy(dueDate = "")) },
+                                onClick = { onUpdate(task.copy(dueDate = "", dueTime = "")) },
                                 modifier = Modifier.size(36.dp),
                             ) {
                                 Icon(Icons.Filled.Close, contentDescription = "Clear due date", tint = Color(0xFF94A3B8), modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
+                }
+                if (task.dueDate.isNotBlank()) {
+                    FieldRow("Time") {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Surface(
+                                onClick = { onUpdate(task.copy(dueTime = "")) },
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (task.dueTime.isBlank()) IndigoAccent.copy(alpha = 0.22f) else SurfaceField,
+                                border = BorderStroke(1.dp, if (task.dueTime.isBlank()) IndigoAccent.copy(alpha = 0.6f) else BorderSlate),
+                            ) {
+                                Text(
+                                    text = "Whole day",
+                                    color = if (task.dueTime.isBlank()) Color(0xFFE0E7FF) else Color(0xFF94A3B8),
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                )
+                            }
+                            Surface(
+                                onClick = {
+                                    val (h, m) = parseHourMinute(task.dueTime.ifBlank { "09:00" })
+                                    TimePickerDialog(
+                                        context,
+                                        { _, hour, minute ->
+                                            onUpdate(task.copy(dueTime = "%02d:%02d".format(hour, minute)))
+                                        },
+                                        h,
+                                        m,
+                                        DateFormat.is24HourFormat(context),
+                                    ).show()
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (task.dueTime.isNotBlank()) IndigoAccent.copy(alpha = 0.16f) else SurfaceField,
+                                border = BorderStroke(1.dp, if (task.dueTime.isNotBlank()) IndigoAccent.copy(alpha = 0.55f) else BorderSlate),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(Icons.Filled.Schedule, contentDescription = null, tint = Color(0xFF818CF8), modifier = Modifier.size(14.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = formatTimeLabel(task.dueTime).ifBlank { "Set time..." },
+                                        color = if (task.dueTime.isNotBlank()) Color(0xFFE0E7FF) else Color(0xFF94A3B8),
+                                        fontSize = 12.sp,
+                                        maxLines = 1,
+                                    )
+                                }
                             }
                         }
                     }
@@ -425,7 +509,7 @@ fun TaskDetailSheet(
                         cursorBrush = SolidColor(IndigoAccent),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                         keyboardActions = KeyboardActions(onDone = {
-                            val clean = newTag.trim().lowercase().trimStart('#')
+                            val clean = newTag.trim().lowercase().trimStart('#').replace(Regex("\\s+"), "-")
                             if (clean.isNotEmpty() && !task.tags.contains(clean)) {
                                 onUpdate(task.copy(tags = task.tags + clean))
                             }
@@ -571,16 +655,16 @@ fun TaskDetailSheet(
                         onDismiss()
                     },
                     shape = RoundedCornerShape(12.dp),
-                    color = Color(0xFFF43F5E).copy(alpha = 0.12f),
-                    border = BorderStroke(1.dp, Color(0xFFF43F5E).copy(alpha = 0.35f)),
+                    color = Color(0xFFF43F5E).copy(alpha = 0.22f),
+                    border = BorderStroke(1.dp, Color(0xFFF43F5E).copy(alpha = 0.55f)),
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(Icons.Filled.Delete, contentDescription = null, tint = Color(0xFFFDA4AF), modifier = Modifier.size(15.dp))
+                        Icon(Icons.Filled.Delete, contentDescription = null, tint = Color(0xFFFECDD3), modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Delete", color = Color(0xFFFDA4AF), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Delete Task", color = Color(0xFFFECDD3), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
                 Surface(

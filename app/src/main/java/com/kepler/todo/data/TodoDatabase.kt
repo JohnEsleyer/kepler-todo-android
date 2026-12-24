@@ -87,6 +87,7 @@ class TodoDatabase(private val context: Context) {
                 status      TEXT NOT NULL DEFAULT 'todo',
                 priority    TEXT NOT NULL DEFAULT 'medium',
                 due_date    TEXT NOT NULL DEFAULT '',
+                due_time    TEXT NOT NULL DEFAULT '',
                 starred     INTEGER NOT NULL DEFAULT 0,
                 tags_json   TEXT NOT NULL DEFAULT '[]',
                 position    INTEGER NOT NULL DEFAULT 0,
@@ -110,9 +111,27 @@ class TodoDatabase(private val context: Context) {
         database.execSQL("CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);")
         database.execSQL("CREATE INDEX IF NOT EXISTS idx_tasks_due ON tasks(due_date);")
         database.execSQL("CREATE INDEX IF NOT EXISTS idx_subtasks_task ON subtasks(task_id);")
+        ensureColumn(database, "tasks", "due_time", "TEXT NOT NULL DEFAULT ''")
         database.execSQL(
             "INSERT OR IGNORE INTO settings(key, value) VALUES ('workspace_name', 'Kepler-Main')"
         )
+    }
+
+    private fun ensureColumn(database: SQLiteDatabase, table: String, column: String, definition: String) {
+        val found = database.rawQuery("PRAGMA table_info($table);", null).use { c ->
+            var hit = false
+            val nameIdx = c.getColumnIndex("name")
+            while (c.moveToNext()) {
+                if (nameIdx >= 0 && c.getString(nameIdx).equals(column, ignoreCase = true)) {
+                    hit = true
+                    break
+                }
+            }
+            hit
+        }
+        if (!found) {
+            database.execSQL("ALTER TABLE $table ADD COLUMN $column $definition;")
+        }
     }
 
     private fun seedIfEmptyLocked(database: SQLiteDatabase) {
@@ -140,6 +159,7 @@ class TodoDatabase(private val context: Context) {
             val status: String,
             val priority: String,
             val due: String,
+            val dueTime: String,
             val starred: Int,
             val tags: String,
             val subtasks: List<Pair<String, Int>>,
@@ -156,56 +176,56 @@ class TodoDatabase(private val context: Context) {
         val tasks = listOf(
             SeedTask(
                 "t-1", "proj-kepler", "Optimize Lexical table paste performance",
-                "Benchmark large markdown tables containing inline KaTeX formulas.", "", "", "in_progress", "urgent", todayStr, 1,
+                "Benchmark large markdown tables containing inline KaTeX formulas.", "", "", "in_progress", "urgent", todayStr, "10:00", 1,
                 """["editor","perf"]""",
                 listOf("Profile parseMarkdownToLexicalNodes" to 1, "Avoid redundant TextNode transforms" to 0, "Verify 25-row matrix table" to 0)
             ),
             SeedTask(
                 "t-2", "proj-kepler", "Add retry state on LAN transfer cancel",
-                "Give clear feedback when the peer refuses a transfer.", "", "celestial", "todo", "high", tomorrowStr, 0,
+                "Give clear feedback when the peer refuses a transfer.", "", "celestial", "todo", "high", tomorrowStr, "", 0,
                 """["sync","ux"]""", emptyList()
             ),
             SeedTask(
-                "t-3", "proj-kepler", "Clean up unused greetservice.go file", "", "", "", "done", "low", yesterdayStr, 0,
+                "t-3", "proj-kepler", "Clean up unused greetservice.go file", "", "", "", "done", "low", yesterdayStr, "", 0,
                 """["cleanup"]""", emptyList()
             ),
             SeedTask(
                 "t-4", "proj-android", "Wire double-tap block editing in Compose",
-                "Follow markdown-blocks-spec section 6 strictly.", "", "", "in_progress", "high", todayStr, 1,
+                "Follow markdown-blocks-spec section 6 strictly.", "", "", "in_progress", "high", todayStr, "14:30", 1,
                 """["kotlin","ui"]""",
                 listOf("Split markdown on blank lines" to 1, "Focus full block on double tap" to 1, "Test slash command sheet" to 0)
             ),
             SeedTask(
-                "t-5", "proj-android", "Verify MediaScanner ignores book.cover", "", "", "", "review", "medium", in3DaysStr, 0,
+                "t-5", "proj-android", "Verify MediaScanner ignores book.cover", "", "", "", "review", "medium", in3DaysStr, "", 0,
                 """["qa"]""", emptyList()
             ),
             SeedTask(
                 "t-6", "proj-todo", "Polish circular checkbox spring animations",
-                "Keep the click feel snappy with zero auto-scroll.", "🎨", "", "in_progress", "high", todayStr, 1,
+                "Keep the click feel snappy with zero auto-scroll.", "🎨", "", "in_progress", "high", todayStr, "", 1,
                 """["design"]""",
                 listOf("SVG stroke draw animation" to 1, "Preserve scroll position" to 1)
             ),
             SeedTask(
                 "t-7", "proj-todo", "Test desktop-to-desktop SQLite LAN transfer",
-                "Verify atomic replacement and backup rollback.", "", "", "todo", "medium", tomorrowStr, 0,
+                "Verify atomic replacement and backup rollback.", "", "", "todo", "medium", tomorrowStr, "", 0,
                 """["sqlite","sync"]""", emptyList()
             ),
             SeedTask(
                 "t-8", "proj-study", "Derive infinite square well eigenstates",
-                "Use \\braket macros inside chapter notes.", "📐", "", "todo", "medium", todayStr, 0,
+                "Use \\braket macros inside chapter notes.", "📐", "", "todo", "medium", todayStr, "18:00", 0,
                 """["physics","math"]""", emptyList()
             ),
             SeedTask(
-                "t-9", "proj-life", "Buy fresh coffee beans", "", "☕", "crimson", "todo", "medium", yesterdayStr, 0,
+                "t-9", "proj-life", "Buy fresh coffee beans", "", "☕", "crimson", "todo", "medium", yesterdayStr, "", 0,
                 """["errand"]""", emptyList()
             ),
             SeedTask(
-                "t-10", "proj-life", "Evening 5km run around the park", "", "🏃", "", "todo", "low", tomorrowStr, 0,
+                "t-10", "proj-life", "Evening 5km run around the park", "", "🏃", "", "todo", "low", tomorrowStr, "17:30", 0,
                 """["health"]""", emptyList()
             ),
             SeedTask(
                 "t-11", null, "Sketch recurring task schema for v1.1",
-                "Quick capture waiting in Inbox.", "💡", "indigo", "todo", "low", "", 0,
+                "Quick capture waiting in Inbox.", "💡", "indigo", "todo", "low", "", "", 0,
                 """["idea"]""", emptyList()
             ),
         )
@@ -220,10 +240,10 @@ class TodoDatabase(private val context: Context) {
             }
             tasks.forEachIndexed { i, t ->
                 database.execSQL(
-                    "INSERT INTO tasks(id,project_id,title,notes,emoji,color,status,priority,due_date,starred,tags_json,position,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    "INSERT INTO tasks(id,project_id,title,notes,emoji,color,status,priority,due_date,due_time,starred,tags_json,position,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     arrayOf(
                         t.id, t.projectId, t.title, t.notes, t.emoji, t.color, t.status, t.priority,
-                        t.due, t.starred, t.tags, i, now - i * 60_000L, now
+                        t.due, t.dueTime, t.starred, t.tags, i, now - i * 60_000L, now
                     )
                 )
                 t.subtasks.forEachIndexed { j, st ->
@@ -314,14 +334,14 @@ class TodoDatabase(private val context: Context) {
         }
 
         val tasks = database.rawQuery(
-            "SELECT id,project_id,title,notes,emoji,color,status,priority,due_date,starred,tags_json,position,created_at,updated_at FROM tasks ORDER BY position ASC, created_at DESC",
+            "SELECT id,project_id,title,notes,emoji,color,status,priority,due_date,due_time,starred,tags_json,position,created_at,updated_at FROM tasks ORDER BY position ASC, created_at DESC",
             null
         ).use { c ->
             val list = ArrayList<Task>()
             while (c.moveToNext()) {
                 val id = c.getString(0)
                 val tags = try {
-                    JSONArray(c.getString(10)).toStringList()
+                    JSONArray(c.getString(11)).toStringList()
                 } catch (_: Exception) {
                     emptyList()
                 }
@@ -336,11 +356,12 @@ class TodoDatabase(private val context: Context) {
                         status = c.getString(6),
                         priority = c.getString(7),
                         dueDate = c.getString(8),
-                        starred = c.getInt(9) != 0,
+                        dueTime = c.getString(9).orEmpty(),
+                        starred = c.getInt(10) != 0,
                         tags = tags,
-                        position = c.getInt(11),
-                        createdAt = c.getLong(12),
-                        updatedAt = c.getLong(13),
+                        position = c.getInt(12),
+                        createdAt = c.getLong(13),
+                        updatedAt = c.getLong(14),
                         subtasks = subtasksByTask[id] ?: emptyList(),
                     )
                 )
@@ -402,17 +423,19 @@ class TodoDatabase(private val context: Context) {
         val database = requireDb()
         val cleanTitle = input.title.trim()
         if (cleanTitle.isEmpty()) throw IllegalArgumentException("Task title cannot be empty")
+        val dueDate = input.dueDate.trim()
+        val dueTime = if (dueDate.isBlank()) "" else input.dueTime.trim()
         val now = System.currentTimeMillis()
         val exists = input.id.isNotBlank() && database.rawQuery("SELECT 1 FROM tasks WHERE id=?", arrayOf(input.id)).use { it.moveToFirst() }
         if (exists) {
             database.execSQL(
                 """
-                UPDATE tasks SET project_id=?,title=?,notes=?,emoji=?,color=?,status=?,priority=?,due_date=?,starred=?,tags_json=?,updated_at=?
+                UPDATE tasks SET project_id=?,title=?,notes=?,emoji=?,color=?,status=?,priority=?,due_date=?,due_time=?,starred=?,tags_json=?,updated_at=?
                 WHERE id=?
                 """.trimIndent(),
                 arrayOf(
                     input.projectId, cleanTitle, input.notes, input.emoji, input.color, input.status,
-                    input.priority, input.dueDate, if (input.starred) 1 else 0,
+                    input.priority, dueDate, dueTime, if (input.starred) 1 else 0,
                     JSONArray(input.tags).toString(), now, input.id
                 )
             )
@@ -424,10 +447,10 @@ class TodoDatabase(private val context: Context) {
             if (c.moveToFirst()) c.getInt(0) else -1
         }
         database.execSQL(
-            "INSERT INTO tasks(id,project_id,title,notes,emoji,color,status,priority,due_date,starred,tags_json,position,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO tasks(id,project_id,title,notes,emoji,color,status,priority,due_date,due_time,starred,tags_json,position,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             arrayOf(
                 id, input.projectId, cleanTitle, input.notes, input.emoji, input.color, input.status,
-                input.priority, input.dueDate, if (input.starred) 1 else 0,
+                input.priority, dueDate, dueTime, if (input.starred) 1 else 0,
                 JSONArray(input.tags).toString(), position, now, now
             )
         )
@@ -452,12 +475,12 @@ class TodoDatabase(private val context: Context) {
             list
         }
         return database.rawQuery(
-            "SELECT id,project_id,title,notes,emoji,color,status,priority,due_date,starred,tags_json,position,created_at,updated_at FROM tasks WHERE id=?",
+            "SELECT id,project_id,title,notes,emoji,color,status,priority,due_date,due_time,starred,tags_json,position,created_at,updated_at FROM tasks WHERE id=?",
             arrayOf(id)
         ).use { c ->
             if (!c.moveToFirst()) return null
             val tags = try {
-                JSONArray(c.getString(10)).toStringList()
+                JSONArray(c.getString(11)).toStringList()
             } catch (_: Exception) {
                 emptyList()
             }
@@ -471,11 +494,12 @@ class TodoDatabase(private val context: Context) {
                 status = c.getString(6),
                 priority = c.getString(7),
                 dueDate = c.getString(8),
-                starred = c.getInt(9) != 0,
+                dueTime = c.getString(9).orEmpty(),
+                starred = c.getInt(10) != 0,
                 tags = tags,
-                position = c.getInt(11),
-                createdAt = c.getLong(12),
-                updatedAt = c.getLong(13),
+                position = c.getInt(12),
+                createdAt = c.getLong(13),
+                updatedAt = c.getLong(14),
                 subtasks = subtasks,
             )
         }
@@ -491,9 +515,10 @@ class TodoDatabase(private val context: Context) {
         database.beginTransaction()
         try {
             database.execSQL(
-                "INSERT OR REPLACE INTO tasks(id,project_id,title,notes,emoji,color,status,priority,due_date,starred,tags_json,position,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "INSERT OR REPLACE INTO tasks(id,project_id,title,notes,emoji,color,status,priority,due_date,due_time,starred,tags_json,position,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 arrayOf(task.id, task.projectId, task.title, task.notes, task.emoji, task.color, task.status,
-                    task.priority, task.dueDate, if (task.starred) 1 else 0, JSONArray(task.tags).toString(),
+                    task.priority, task.dueDate, if (task.dueDate.isBlank()) "" else task.dueTime,
+                    if (task.starred) 1 else 0, JSONArray(task.tags).toString(),
                     task.position, task.createdAt, task.updatedAt)
             )
             database.execSQL("DELETE FROM subtasks WHERE task_id=?", arrayOf(task.id))
@@ -511,10 +536,10 @@ class TodoDatabase(private val context: Context) {
         val newId = randomId("task")
         val now = System.currentTimeMillis()
         database.execSQL(
-            "INSERT INTO tasks(id,project_id,title,notes,emoji,color,status,priority,due_date,starred,tags_json,position,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO tasks(id,project_id,title,notes,emoji,color,status,priority,due_date,due_time,starred,tags_json,position,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             arrayOf(
                 newId, orig.projectId, orig.title + " (copy)", orig.notes, orig.emoji, orig.color,
-                orig.status, orig.priority, orig.dueDate, if (orig.starred) 1 else 0,
+                orig.status, orig.priority, orig.dueDate, orig.dueTime, if (orig.starred) 1 else 0,
                 JSONArray(orig.tags).toString(), orig.position - 1, now, now
             )
         )
@@ -580,7 +605,7 @@ class TodoDatabase(private val context: Context) {
                     put("id", t.id); put("projectId", t.projectId ?: JSONObject.NULL)
                     put("title", t.title); put("notes", t.notes); put("emoji", t.emoji)
                     put("color", t.color); put("status", t.status); put("priority", t.priority)
-                    put("dueDate", t.dueDate); put("starred", t.starred); put("tags", JSONArray(t.tags))
+                    put("dueDate", t.dueDate); put("dueTime", t.dueTime); put("starred", t.starred); put("tags", JSONArray(t.tags))
                     put("position", t.position); put("createdAt", t.createdAt); put("updatedAt", t.updatedAt)
                     put("subtasks", JSONArray().apply {
                         t.subtasks.forEach { s ->

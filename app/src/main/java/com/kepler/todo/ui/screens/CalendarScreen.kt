@@ -1,5 +1,7 @@
 package com.kepler.todo.ui.screens
 
+import android.app.TimePickerDialog
+import android.text.format.DateFormat
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -21,8 +23,10 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -35,6 +39,7 @@ import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.outlined.EventAvailable
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -56,6 +61,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -69,14 +75,18 @@ import com.kepler.todo.ui.BorderSlate
 import com.kepler.todo.ui.IndigoAccent
 import com.kepler.todo.ui.SpaceBlack
 import com.kepler.todo.ui.SurfaceField
+import com.kepler.todo.ui.compareByDueTime
 import com.kepler.todo.ui.formatDueLabel
+import com.kepler.todo.ui.formatTimeLabel
 import com.kepler.todo.ui.getColor
 import com.kepler.todo.ui.getPriorityMeta
 import com.kepler.todo.ui.getStatusMeta
 import com.kepler.todo.ui.monthGrid
 import com.kepler.todo.ui.monthTitle
+import com.kepler.todo.ui.parseHourMinute
 import com.kepler.todo.ui.parseIso
 import com.kepler.todo.ui.toIso
+import com.kepler.todo.ui.todayIso
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
@@ -84,6 +94,14 @@ import java.time.format.TextStyle
 import java.util.Locale
 
 private val AgendaSheetSurface = Color(0xFF070C18)
+
+private val TIME_PRESETS = listOf(
+    "9 AM" to "09:00",
+    "12 PM" to "12:00",
+    "3 PM" to "15:00",
+    "6 PM" to "18:00",
+    "9 PM" to "21:00",
+)
 
 @Composable
 fun CalendarScreen(
@@ -94,6 +112,7 @@ fun CalendarScreen(
     onOpenTask: (String) -> Unit,
     onToggleTaskDone: (String) -> Unit,
     onToggleStar: (Task) -> Unit,
+    onDeleteTask: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     CalendarContent(
@@ -104,6 +123,7 @@ fun CalendarScreen(
         onOpenTask = onOpenTask,
         onToggleTaskDone = onToggleTaskDone,
         onToggleStar = onToggleStar,
+        onDeleteTask = onDeleteTask,
         interactive = true,
         modifier = modifier,
     )
@@ -113,11 +133,17 @@ fun CalendarScreen(
 fun CalendarPickerDialog(
     title: String,
     initialDate: String,
+    initialTime: String = "",
     tasks: List<Task>,
     projects: List<Project>,
-    onPicked: (String) -> Unit,
+    onPicked: (String, String) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val context = LocalContext.current
+    var draftDate by remember(initialDate) { mutableStateOf(initialDate) }
+    var draftTime by remember(initialDate, initialTime) { mutableStateOf(initialTime) }
+    val draftSummary = formatDueLabel(draftDate, draftTime)
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
@@ -126,11 +152,11 @@ fun CalendarPickerDialog(
             modifier = Modifier.fillMaxSize(),
             color = SpaceBlack,
         ) {
-            Column(modifier = Modifier.fillMaxSize()) {
+            Column(modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 16.dp, end = 6.dp, top = 10.dp, bottom = 4.dp),
+                        .padding(start = 16.dp, end = 6.dp, top = 8.dp, bottom = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
@@ -147,16 +173,153 @@ fun CalendarPickerDialog(
                     }
                 }
                 CalendarContent(
-                    selectedDate = initialDate,
-                    onSelectDate = { iso -> onPicked(iso) },
+                    selectedDate = draftDate,
+                    onSelectDate = { iso -> draftDate = iso },
                     tasks = tasks,
                     projects = projects,
                     onOpenTask = {},
                     onToggleTaskDone = {},
                     onToggleStar = {},
+                    onDeleteTask = {},
                     interactive = false,
                     modifier = Modifier.weight(1f),
                 )
+
+                // Time-of-day selector + save bar
+                Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0xFF1E293B)))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(AgendaSheetSurface)
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(Icons.Filled.Schedule, contentDescription = null, tint = Color(0xFF818CF8), modifier = Modifier.size(16.dp))
+                        Text("TIME", color = Color(0xFF94A3B8), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
+                        Surface(
+                            onClick = { draftTime = "" },
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (draftTime.isBlank()) IndigoAccent.copy(alpha = 0.24f) else SurfaceField,
+                            border = BorderStroke(1.dp, if (draftTime.isBlank()) IndigoAccent.copy(alpha = 0.65f) else BorderSlate),
+                        ) {
+                            Text(
+                                text = "Whole day",
+                                color = if (draftTime.isBlank()) Color(0xFFE0E7FF) else Color(0xFF94A3B8),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                            )
+                        }
+                        Surface(
+                            onClick = {
+                                val (h, m) = parseHourMinute(draftTime.ifBlank { "09:00" })
+                                TimePickerDialog(
+                                    context,
+                                    { _, hour, minute ->
+                                        draftTime = "%02d:%02d".format(hour, minute)
+                                        if (draftDate.isBlank()) draftDate = todayIso()
+                                    },
+                                    h,
+                                    m,
+                                    DateFormat.is24HourFormat(context),
+                                ).show()
+                            },
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (draftTime.isNotBlank()) IndigoAccent.copy(alpha = 0.20f) else SurfaceField,
+                            border = BorderStroke(1.dp, if (draftTime.isNotBlank()) IndigoAccent.copy(alpha = 0.65f) else BorderSlate),
+                        ) {
+                            Text(
+                                text = formatTimeLabel(draftTime).ifBlank { "Pick time..." },
+                                color = if (draftTime.isNotBlank()) Color(0xFFE0E7FF) else Color(0xFFCBD5E1),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        TIME_PRESETS.forEach { (label, value) ->
+                            val active = draftTime == value
+                            Surface(
+                                onClick = {
+                                    draftTime = value
+                                    if (draftDate.isBlank()) draftDate = todayIso()
+                                },
+                                shape = RoundedCornerShape(999.dp),
+                                color = if (active) IndigoAccent.copy(alpha = 0.22f) else SurfaceField,
+                                border = BorderStroke(1.dp, if (active) IndigoAccent.copy(alpha = 0.55f) else BorderSlate),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text(
+                                    text = label,
+                                    color = if (active) Color(0xFFC7D2FE) else Color(0xFF94A3B8),
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(vertical = 5.dp),
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = if (draftSummary != null) {
+                                "${draftSummary.dateText} · ${draftSummary.timeText.ifBlank { "Whole day" }}"
+                            } else "No due date",
+                            color = Color(0xFFCBD5E1),
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Surface(
+                            onClick = { onPicked("", "") },
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color(0xFF1E293B),
+                            border = BorderStroke(1.dp, BorderSlate),
+                        ) {
+                            Text(
+                                text = "Clear",
+                                color = Color(0xFFCBD5E1),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Surface(
+                            onClick = {
+                                val cleanTime = if (draftDate.isBlank()) "" else draftTime
+                                onPicked(draftDate, cleanTime)
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            color = IndigoAccent,
+                        ) {
+                            Text(
+                                text = "Save Schedule",
+                                color = Color.White,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -171,6 +334,7 @@ fun CalendarContent(
     onOpenTask: (String) -> Unit,
     onToggleTaskDone: (String) -> Unit,
     onToggleStar: (Task) -> Unit,
+    onDeleteTask: (String) -> Unit = {},
     interactive: Boolean,
     modifier: Modifier = Modifier,
 ) {
@@ -202,7 +366,9 @@ fun CalendarContent(
 
     val grid = remember(displayMonth) { monthGrid(displayMonth) }
     val tasksByDay = remember(tasks) {
-        tasks.filter { it.dueDate.isNotBlank() }.groupBy { it.dueDate }
+        tasks.filter { it.dueDate.isNotBlank() }
+            .groupBy { it.dueDate }
+            .mapValues { (_, list) -> list.sortedWith(::compareByDueTime) }
     }
     val selectedTasks = tasksByDay[selectedDate].orEmpty()
     val activeSelectedTasks = selectedTasks.filter { it.status != "done" }
@@ -587,6 +753,7 @@ fun CalendarContent(
                                 onOpen = { onOpenTask(task.id) },
                                 onToggleDone = { onToggleTaskDone(task.id) },
                                 onToggleStar = { onToggleStar(task) },
+                                onDelete = { onDeleteTask(task.id) },
                                 modifier = Modifier.animateItem(),
                             )
                         }
@@ -606,6 +773,7 @@ fun CalendarContent(
                                         onOpen = { onOpenTask(task.id) },
                                         onToggleDone = { onToggleTaskDone(task.id) },
                                         onToggleStar = { onToggleStar(task) },
+                                        onDelete = { onDeleteTask(task.id) },
                                         modifier = Modifier.animateItem(),
                                     )
                                 }
@@ -648,7 +816,17 @@ fun CalendarContent(
                                             overflow = TextOverflow.Ellipsis,
                                         )
                                         Text(
-                                            text = "${getStatusMeta(task.status).label} · ${getPriorityMeta(task.priority).label} priority",
+                                            text = buildString {
+                                                val timeText = formatTimeLabel(task.dueTime)
+                                                if (timeText.isNotEmpty()) {
+                                                    append(timeText)
+                                                    append(" · ")
+                                                }
+                                                append(getStatusMeta(task.status).label)
+                                                append(" · ")
+                                                append(getPriorityMeta(task.priority).label)
+                                                append(" priority")
+                                            },
                                             color = Color(0xFF94A3B8),
                                             fontSize = 10.sp,
                                             modifier = Modifier.padding(top = 2.dp),

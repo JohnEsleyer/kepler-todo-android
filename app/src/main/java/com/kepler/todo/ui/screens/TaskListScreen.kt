@@ -2,6 +2,8 @@
 
 package com.kepler.todo.ui.screens
 
+import android.app.TimePickerDialog
+import android.text.format.DateFormat
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -41,9 +43,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Notes
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -67,6 +71,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextDecoration
@@ -89,7 +94,9 @@ import com.kepler.todo.ui.SurfaceField
 import com.kepler.todo.ui.components.DropdownOption
 import com.kepler.todo.ui.components.KeplerDropdown
 import com.kepler.todo.ui.components.TaskCheckbox
+import com.kepler.todo.ui.ParsedQuickAdd
 import com.kepler.todo.ui.formatDueLabel
+import com.kepler.todo.ui.formatTimeLabel
 import com.kepler.todo.ui.filterTasks
 import com.kepler.todo.ui.completedTasksForView
 import com.kepler.todo.ui.groupTasks
@@ -97,7 +104,9 @@ import com.kepler.todo.ui.getColor
 import com.kepler.todo.ui.getPriorityMeta
 import com.kepler.todo.ui.getStatusMeta
 import com.kepler.todo.ui.isoOffset
+import com.kepler.todo.ui.parseHourMinute
 import com.kepler.todo.ui.parseIso
+import com.kepler.todo.ui.parseQuickAddInput
 import com.kepler.todo.ui.todayIso
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
@@ -115,16 +124,22 @@ fun TaskListScreen(
     onOpenTask: (String) -> Unit,
     onToggleTaskDone: (String) -> Unit,
     onToggleStar: (Task) -> Unit,
-    onRequestDate: (initialDate: String, onPicked: (String) -> Unit) -> Unit,
+    onDeleteTask: (String) -> Unit,
+    onRequestDate: (initialDate: String, initialTime: String, onPicked: (String, String) -> Unit) -> Unit,
+    onMessage: (String) -> Unit = {},
 ) {
+    val context = LocalContext.current
     val project = projects.firstOrNull { activeView == "proj:${it.id}" }
     val defaultDue = if (activeView == "today") todayIso() else ""
     var quickAddText by rememberSaveable(activeView) { mutableStateOf("") }
     var quickAddNotes by rememberSaveable(activeView) { mutableStateOf("") }
     var quickAddDetailsOpen by rememberSaveable(activeView) { mutableStateOf(false) }
     var quickAddDue by rememberSaveable(activeView) { mutableStateOf(defaultDue) }
+    var quickAddTime by rememberSaveable(activeView) { mutableStateOf("") }
     var collapsed by remember { mutableStateOf(setOf<String>()) }
     var completedExpanded by rememberSaveable(activeView) { mutableStateOf(false) }
+
+    val parsedQuickAdd = remember(quickAddText, projects) { parseQuickAddInput(quickAddText, projects) }
 
     val isCompletedView = activeView == SmartView.COMPLETED.id
     val activeTasks = remember(tasks, isCompletedView) {
@@ -138,27 +153,52 @@ fun TaskListScreen(
     val groups = remember(filtered, groupBy, projects) { groupTasks(filtered, groupBy, projects) }
 
     fun submitQuickAdd() {
-        val title = quickAddText.trim()
-        if (title.isEmpty()) return
+        val parsed = parseQuickAddInput(quickAddText, projects)
+        if (parsed.title.isEmpty()) return
+
+        val targetProjectId = when {
+            parsed.matchedProject != null -> parsed.matchedProject.id
+            parsed.explicitInbox -> null
+            else -> project?.id
+        }
+        val mergedTags = ArrayList(parsed.tags)
+        if (activeView.startsWith("tag:")) {
+            val viewTag = activeView.removePrefix("tag:")
+            if (!mergedTags.contains(viewTag)) mergedTags.add(viewTag)
+        }
+        val effectiveDue = quickAddDue
+        val effectiveTime = if (effectiveDue.isBlank()) "" else quickAddTime
+
         onCreateTask(
             SaveTaskInput(
                 id = "",
-                projectId = project?.id,
-                title = title,
+                projectId = targetProjectId,
+                title = parsed.title,
                 notes = quickAddNotes.trim(),
                 emoji = "",
                 color = "",
                 status = "todo",
                 priority = "medium",
-                dueDate = quickAddDue,
-                starred = false,
-                tags = emptyList(),
+                dueDate = effectiveDue,
+                dueTime = effectiveTime,
+                starred = activeView == SmartView.STARRED.id,
+                tags = mergedTags,
             )
         )
+        if (parsed.unknownProject != null) {
+            onMessage("No project matched \"\$${parsed.unknownProject}\" — kept in title")
+        } else if (parsed.hasTokens) {
+            val parts = ArrayList<String>()
+            if (parsed.matchedProject != null) parts.add("Assigned to \"${parsed.matchedProject.name}\"")
+            else if (parsed.explicitInbox) parts.add("Assigned to Inbox")
+            if (parsed.tags.isNotEmpty()) parts.add(parsed.tags.joinToString(" ") { "#$it" })
+            onMessage(parts.joinToString(" · "))
+        }
         quickAddText = ""
         quickAddNotes = ""
         quickAddDetailsOpen = false
         quickAddDue = defaultDue
+        quickAddTime = ""
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -170,16 +210,38 @@ fun TaskListScreen(
             QuickAddBar(
                 text = quickAddText,
                 onTextChange = { quickAddText = it },
+                parsed = parsedQuickAdd,
                 notes = quickAddNotes,
                 onNotesChange = { quickAddNotes = it },
                 detailsOpen = quickAddDetailsOpen,
                 onToggleDetails = { quickAddDetailsOpen = !quickAddDetailsOpen },
                 dueDate = quickAddDue,
+                dueTime = quickAddTime,
                 onSubmit = { submitQuickAdd() },
                 onPickDue = {
-                    onRequestDate(quickAddDue.ifBlank { todayIso() }) { picked -> quickAddDue = picked }
+                    onRequestDate(quickAddDue.ifBlank { todayIso() }, quickAddTime) { pickedDate, pickedTime ->
+                        quickAddDue = pickedDate
+                        quickAddTime = if (pickedDate.isBlank()) "" else pickedTime
+                    }
                 },
-                onClearDue = { quickAddDue = "" },
+                onPickTime = {
+                    val (h, m) = parseHourMinute(quickAddTime.ifBlank { "09:00" })
+                    TimePickerDialog(
+                        context,
+                        { _, hour, minute ->
+                            quickAddTime = "%02d:%02d".format(hour, minute)
+                            if (quickAddDue.isBlank()) quickAddDue = todayIso()
+                        },
+                        h,
+                        m,
+                        DateFormat.is24HourFormat(context),
+                    ).show()
+                },
+                onClearTime = { quickAddTime = "" },
+                onClearDue = {
+                    quickAddDue = ""
+                    quickAddTime = ""
+                },
             )
         }
 
@@ -283,6 +345,7 @@ fun TaskListScreen(
                         onOpen = { onOpenTask(task.id) },
                         onToggleDone = { onToggleTaskDone(task.id) },
                         onToggleStar = { onToggleStar(task) },
+                        onDelete = { onDeleteTask(task.id) },
                         modifier = Modifier.animateItem(),
                     )
                 }
@@ -305,6 +368,7 @@ fun TaskListScreen(
                         onOpen = { onOpenTask(task.id) },
                         onToggleDone = { onToggleTaskDone(task.id) },
                         onToggleStar = { onToggleStar(task) },
+                        onDelete = { onDeleteTask(task.id) },
                         modifier = Modifier.animateItem(),
                     )
                 }
@@ -318,20 +382,26 @@ fun TaskListScreen(
 private fun QuickAddBar(
     text: String,
     onTextChange: (String) -> Unit,
+    parsed: ParsedQuickAdd,
     notes: String,
     onNotesChange: (String) -> Unit,
     detailsOpen: Boolean,
     onToggleDetails: () -> Unit,
     dueDate: String,
+    dueTime: String,
     onSubmit: () -> Unit,
     onPickDue: () -> Unit,
+    onPickTime: () -> Unit,
+    onClearTime: () -> Unit,
     onClearDue: () -> Unit,
 ) {
-    val due = formatDueLabel(dueDate)
+    val due = formatDueLabel(dueDate, dueTime)
     var titleFocused by remember { mutableStateOf(false) }
     var notesFocused by remember { mutableStateOf(false) }
     val notesFocusRequester = remember { FocusRequester() }
     val showDetailsAction = titleFocused || notesFocused || text.isNotEmpty() || notes.isNotEmpty() || detailsOpen
+    val showPreview = parsed.matchedProject != null || parsed.explicitInbox || parsed.tags.isNotEmpty() || parsed.unknownProject != null
+    val canSubmit = parsed.title.isNotEmpty()
 
     LaunchedEffect(detailsOpen) {
         if (detailsOpen) {
@@ -346,6 +416,50 @@ private fun QuickAddBar(
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
+            if (showPreview) {
+                FlowRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 12.dp, top = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    parsed.matchedProject?.let { p ->
+                        val col = getColor(p.color)
+                        MiniChip(
+                            text = "${p.emoji} ${p.name}",
+                            background = col.soft,
+                            foreground = col.text,
+                            borderColor = col.border,
+                        )
+                    }
+                    if (parsed.explicitInbox) {
+                        MiniChip(
+                            text = "Inbox",
+                            background = Color(0xFF1E293B),
+                            foreground = Color(0xFFE2E8F0),
+                            borderColor = Color(0xFF475569),
+                        )
+                    }
+                    parsed.tags.forEach { tag ->
+                        MiniChip(
+                            text = "#$tag",
+                            background = Color(0xFFA855F7).copy(alpha = 0.16f),
+                            foreground = Color(0xFFE9D5FF),
+                            borderColor = Color(0xFFA855F7).copy(alpha = 0.45f),
+                        )
+                    }
+                    parsed.unknownProject?.let { missing ->
+                        MiniChip(
+                            text = "No project matched \"\$$missing\"",
+                            background = Color(0xFFF59E0B).copy(alpha = 0.15f),
+                            foreground = Color(0xFFFDE68A),
+                            borderColor = Color(0xFFF59E0B).copy(alpha = 0.45f),
+                        )
+                    }
+                }
+            }
+
             Row(
                 modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -354,7 +468,7 @@ private fun QuickAddBar(
                 Spacer(Modifier.width(8.dp))
                 Box(modifier = Modifier.weight(1f)) {
                     if (text.isEmpty()) {
-                        Text("Add a task...", color = Color(0xFF64748B), fontSize = 13.sp)
+                        Text("Add a task... (\$Project: #tag:)", color = Color(0xFF64748B), fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     BasicTextField(
                         value = text,
@@ -370,7 +484,58 @@ private fun QuickAddBar(
                             .onFocusChanged { titleFocused = it.isFocused },
                     )
                 }
-                if (dueDate.isNotBlank()) {
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(RoundedCornerShape(9.dp))
+                        .clickable(onClick = onPickDue),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Filled.CalendarMonth,
+                        contentDescription = "Due date",
+                        tint = if (dueDate.isNotBlank()) Color(0xFFFCD34D) else Color(0xFF64748B),
+                        modifier = Modifier.size(17.dp),
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(RoundedCornerShape(9.dp))
+                        .clickable(onClick = onPickTime),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Filled.Schedule,
+                        contentDescription = "Time of day",
+                        tint = if (dueTime.isNotBlank()) Color(0xFFA5B4FC) else Color(0xFF64748B),
+                        modifier = Modifier.size(17.dp),
+                    )
+                }
+                Surface(
+                    onClick = onSubmit,
+                    enabled = canSubmit,
+                    shape = RoundedCornerShape(10.dp),
+                    color = IndigoAccent.copy(alpha = if (canSubmit) 1f else 0.4f),
+                ) {
+                    Text(
+                        text = "Add",
+                        color = Color.White,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                    )
+                }
+            }
+
+            if (dueDate.isNotBlank()) {
+                FlowRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 12.dp, bottom = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(9.dp))
@@ -382,33 +547,37 @@ private fun QuickAddBar(
                     ) {
                         Icon(Icons.Filled.CalendarMonth, contentDescription = null, tint = Color(0xFFFCD34D), modifier = Modifier.size(11.dp))
                         Spacer(Modifier.width(3.dp))
-                        Text(due?.text ?: dueDate, color = Color(0xFFFDE68A), fontSize = 10.sp, maxLines = 1)
+                        Text(due?.dateText ?: dueDate, color = Color(0xFFFDE68A), fontSize = 10.sp, maxLines = 1)
                         Spacer(Modifier.width(3.dp))
                         Icon(Icons.Filled.Close, contentDescription = "Remove due date", tint = Color(0xFFFDE68A), modifier = Modifier.size(11.dp))
                     }
-                    Spacer(Modifier.width(4.dp))
-                }
-                Box(
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(RoundedCornerShape(9.dp))
-                        .clickable(onClick = onPickDue),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(Icons.Filled.CalendarMonth, contentDescription = "Due date", tint = Color(0xFF64748B), modifier = Modifier.size(17.dp))
-                }
-                Surface(
-                    onClick = onSubmit,
-                    shape = RoundedCornerShape(10.dp),
-                    color = IndigoAccent,
-                ) {
-                    Text(
-                        text = "Add",
-                        color = Color.White,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                    )
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(if (dueTime.isNotBlank()) IndigoAccent.copy(alpha = 0.18f) else SurfaceField)
+                            .border(1.dp, if (dueTime.isNotBlank()) IndigoAccent.copy(alpha = 0.5f) else BorderSlate, RoundedCornerShape(9.dp))
+                            .clickable(onClick = if (dueTime.isNotBlank()) onClearTime else onPickTime)
+                            .padding(horizontal = 7.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            Icons.Filled.Schedule,
+                            contentDescription = null,
+                            tint = if (dueTime.isNotBlank()) Color(0xFFA5B4FC) else Color(0xFF94A3B8),
+                            modifier = Modifier.size(11.dp),
+                        )
+                        Spacer(Modifier.width(3.dp))
+                        Text(
+                            text = formatTimeLabel(dueTime).ifBlank { "Whole day" },
+                            color = if (dueTime.isNotBlank()) Color(0xFFE0E7FF) else Color(0xFF94A3B8),
+                            fontSize = 10.sp,
+                            maxLines = 1,
+                        )
+                        if (dueTime.isNotBlank()) {
+                            Spacer(Modifier.width(3.dp))
+                            Icon(Icons.Filled.Close, contentDescription = "Set whole day", tint = Color(0xFFC7D2FE), modifier = Modifier.size(11.dp))
+                        }
+                    }
                 }
             }
 
@@ -481,12 +650,13 @@ fun TaskRow(
     onToggleDone: () -> Unit,
     onToggleStar: () -> Unit,
     modifier: Modifier = Modifier,
+    onDelete: (() -> Unit)? = null,
     compact: Boolean = false,
 ) {
     val col = getColor(task.color.ifBlank { project?.color ?: "indigo" })
     val done = task.status == "done"
     val priority = getPriorityMeta(task.priority)
-    val due = formatDueLabel(task.dueDate)
+    val due = formatDueLabel(task.dueDate, task.dueTime)
     val subDone = task.subtasks.count { it.done }
     val rowAlpha by animateFloatAsState(
         targetValue = if (done) 0.72f else 1f,
@@ -624,13 +794,36 @@ fun TaskRow(
                     }
                 }
             }
-            IconButton(onClick = onToggleStar, modifier = Modifier.size(38.dp)) {
-                Icon(
-                    imageVector = if (task.starred) Icons.Filled.Star else Icons.Filled.StarBorder,
-                    contentDescription = if (task.starred) "Unstar" else "Star",
-                    tint = if (task.starred) Color(0xFFFBBF24) else Color(0xFF475569),
-                    modifier = Modifier.size(18.dp),
-                )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(end = 4.dp),
+            ) {
+                IconButton(onClick = onToggleStar, modifier = Modifier.size(34.dp)) {
+                    Icon(
+                        imageVector = if (task.starred) Icons.Filled.Star else Icons.Filled.StarBorder,
+                        contentDescription = if (task.starred) "Unstar" else "Star",
+                        tint = if (task.starred) Color(0xFFFBBF24) else Color(0xFF475569),
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                if (onDelete != null) {
+                    Box(
+                        modifier = Modifier
+                            .size(30.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0xFFF43F5E).copy(alpha = 0.12f))
+                            .border(1.dp, Color(0xFFF43F5E).copy(alpha = 0.4f), RoundedCornerShape(8.dp))
+                            .clickable(onClick = onDelete),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Delete,
+                            contentDescription = "Delete task",
+                            tint = Color(0xFFFDA4AF),
+                            modifier = Modifier.size(15.dp),
+                        )
+                    }
+                }
             }
         }
     }

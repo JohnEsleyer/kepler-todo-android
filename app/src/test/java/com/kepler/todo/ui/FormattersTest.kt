@@ -22,6 +22,7 @@ class FormattersTest {
         status: String = "todo",
         priority: String = "medium",
         due: String = "",
+        dueTime: String = "",
         starred: Boolean = false,
         tags: List<String> = emptyList(),
         emoji: String = "",
@@ -35,6 +36,7 @@ class FormattersTest {
         status = status,
         priority = priority,
         dueDate = due,
+        dueTime = dueTime,
         starred = starred,
         tags = tags,
         position = 0,
@@ -311,6 +313,81 @@ class FormattersTest {
         assertEquals(1, groups.size)
         assertEquals("none", groups[0].key)
         assertEquals(2, groups[0].tasks.size)
+    }
+
+    // ------------------------------------------------------------- Time & sort
+
+    @Test
+    fun formatTimeLabel_andDueLabelWithTime() {
+        assertEquals("", formatTimeLabel(""))
+        assertEquals("", formatTimeLabel("invalid"))
+        val t = formatTimeLabel("14:30")
+        assertTrue(t.isNotBlank())
+
+        val timed = formatDueLabel("2026-03-18", "14:30", today)
+        assertNotNull(timed)
+        assertEquals("Today", timed!!.dateText)
+        assertEquals("today", timed.tone)
+        assertEquals(t, timed.timeText)
+        assertEquals("Today · $t", timed.text)
+
+        val wholeDay = formatDueLabel("2026-03-18", "", today)
+        assertEquals(DueLabel("Today", "today"), wholeDay)
+    }
+
+    @Test
+    fun groupTasks_byDue_sortsWholeDayFirstThenChronologically() {
+        val tasks = listOf(
+            task("late", due = "2026-03-18", dueTime = "18:00"),
+            task("early", due = "2026-03-18", dueTime = "09:00"),
+            task("allDay", due = "2026-03-18", dueTime = ""),
+        )
+        val groups = groupTasks(tasks, "due", emptyList(), today)
+        assertEquals(listOf("allDay", "early", "late"), groups.first().tasks.map { it.id })
+    }
+
+    // ------------------------------------------------------- Quick-add parsing
+
+    @Test
+    fun parseQuickAddInput_projectTagsCombinedAndNormalized() {
+        val projects = listOf(
+            project("p1", name = "Project A"),
+            project("p2", name = "Kepler Notes"),
+        )
+
+        val simple = parseQuickAddInput("\$ProjectA: Ship release", projects)
+        assertEquals("p1", simple.matchedProject?.id)
+        assertEquals("Ship release", simple.title)
+        assertTrue(simple.tags.isEmpty())
+
+        val combined = parseQuickAddInput("\$ProjectA: #Authentication: Fix login: https://example.com", projects)
+        assertEquals("p1", combined.matchedProject?.id)
+        assertEquals(listOf("authentication"), combined.tags)
+        assertEquals("Fix login: https://example.com", combined.title)
+
+        val reversed = parseQuickAddInput("#Auth: #Security: \$kepler-notes: Audit sync", projects)
+        assertEquals("p2", reversed.matchedProject?.id)
+        assertEquals(listOf("auth", "security"), reversed.tags)
+        assertEquals("Audit sync", reversed.title)
+
+        val inbox = parseQuickAddInput("\$Inbox: Quick note", projects)
+        assertTrue(inbox.explicitInbox)
+        assertNull(inbox.matchedProject)
+        assertEquals("Quick note", inbox.title)
+
+        val currency = parseQuickAddInput("\$100: Coffee budget", projects)
+        assertNull(currency.matchedProject)
+        assertNull(currency.unknownProject)
+        assertEquals("\$100: Coffee budget", currency.title)
+
+        val unknown = parseQuickAddInput("\$Missing: Buy milk", projects)
+        assertNull(unknown.matchedProject)
+        assertEquals("Missing", unknown.unknownProject)
+        assertEquals("\$Missing: Buy milk", unknown.title)
+
+        val emptyTitle = parseQuickAddInput("\$ProjectA:   ", projects)
+        assertEquals("p1", emptyTitle.matchedProject?.id)
+        assertEquals("", emptyTitle.title)
     }
 
     // ---------------------------------------------------------------- ISO utils

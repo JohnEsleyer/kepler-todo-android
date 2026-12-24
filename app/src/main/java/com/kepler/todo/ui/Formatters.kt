@@ -5,8 +5,10 @@ import com.kepler.todo.data.EmojiGroup
 import com.kepler.todo.data.Project
 import com.kepler.todo.data.Task
 import java.time.LocalDate
+import java.time.LocalTime
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 import java.time.format.TextStyle
 import java.time.temporal.ChronoUnit
 import java.util.Locale
@@ -23,18 +25,159 @@ fun parseIso(iso: String): LocalDate? = try {
     null
 }
 
-data class DueLabel(val text: String, val tone: String)
+data class DueLabel(
+    val text: String,
+    val tone: String,
+    val dateText: String = text,
+    val timeText: String = "",
+)
 
-fun formatDueLabel(iso: String, today: LocalDate = LocalDate.now()): DueLabel? {
+fun parseHourMinute(hhmm: String): Pair<Int, Int> {
+    if (!Regex("^\\d{2}:\\d{2}$").matches(hhmm)) return 9 to 0
+    val h = hhmm.substring(0, 2).toIntOrNull()?.coerceIn(0, 23) ?: 9
+    val m = hhmm.substring(3, 5).toIntOrNull()?.coerceIn(0, 59) ?: 0
+    return h to m
+}
+
+fun formatTimeLabel(hhmm: String): String {
+    if (!Regex("^\\d{2}:\\d{2}$").matches(hhmm)) return ""
+    return try {
+        val t = LocalTime.parse(hhmm, DateTimeFormatter.ofPattern("HH:mm"))
+        t.format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(Locale.getDefault()))
+    } catch (_: Exception) {
+        ""
+    }
+}
+
+fun formatDueLabel(iso: String, today: LocalDate = LocalDate.now()): DueLabel? =
+    formatDueLabel(iso, "", today)
+
+fun formatDueLabel(iso: String, time: String, today: LocalDate = LocalDate.now()): DueLabel? {
     if (iso.isBlank()) return null
     val date = parseIso(iso) ?: return null
     val diff = ChronoUnit.DAYS.between(today, date)
-    return when (diff) {
-        0L -> DueLabel("Today", "today")
-        1L -> DueLabel("Tomorrow", "normal")
-        -1L -> DueLabel("Yesterday", "overdue")
-        else -> DueLabel(date.format(DateTimeFormatter.ofPattern("MMM d", Locale.getDefault())), if (diff < 0) "overdue" else "normal")
+    val dateText = when (diff) {
+        0L -> "Today"
+        1L -> "Tomorrow"
+        -1L -> "Yesterday"
+        else -> date.format(DateTimeFormatter.ofPattern("MMM d", Locale.getDefault()))
     }
+    val tone = when {
+        diff == 0L -> "today"
+        diff < 0L -> "overdue"
+        else -> "normal"
+    }
+    val timeText = formatTimeLabel(time)
+    val full = if (timeText.isNotEmpty()) "$dateText · $timeText" else dateText
+    return DueLabel(text = full, tone = tone, dateText = dateText, timeText = timeText)
+}
+
+fun compareByDueSchedule(a: Task, b: Task): Int {
+    val dateCmp = a.dueDate.compareTo(b.dueDate)
+    if (dateCmp != 0) return dateCmp
+    return compareByDueTime(a, b)
+}
+
+fun compareByDueTime(a: Task, b: Task): Int {
+    val at = a.dueTime
+    val bt = b.dueTime
+    if (at.isBlank() && bt.isNotBlank()) return -1
+    if (at.isNotBlank() && bt.isBlank()) return 1
+    return at.compareTo(bt)
+}
+
+// ------------------------------------------------------------ Quick-add parser
+
+data class ParsedQuickAdd(
+    val title: String,
+    val matchedProject: Project? = null,
+    val explicitInbox: Boolean = false,
+    val unknownProject: String? = null,
+    val tags: List<String> = emptyList(),
+    val hasTokens: Boolean = false,
+)
+
+private fun normalizeProjectKey(value: String): String =
+    value.lowercase().replace(Regex("[\\s_-]+"), "")
+
+fun findMatchingProject(rawName: String, projects: List<Project>): Project? {
+    val trimmed = rawName.trim()
+    if (trimmed.isEmpty()) return null
+    val lower = trimmed.lowercase()
+    projects.firstOrNull { it.name.trim().lowercase() == lower }?.let { return it }
+
+    val key = normalizeProjectKey(trimmed)
+    if (key.isNotEmpty()) {
+        val matches = projects.filter { normalizeProjectKey(it.name) == key }
+        if (matches.size == 1) return matches.first()
+    }
+    return null
+}
+
+/**
+ * Parses leading colon-delimited directives from quick-add input:
+ *  - `$Project: Title` -> assigns task to matching project (or `$Inbox:`)
+ *  - `#Tag: Title`     -> attaches normalized lowercase tag
+ *  - `$ProjectA: #Authentication: Title` -> combines project + tags in any order
+ *
+ * Parsing stops at the first non-directive segment so colons inside the title
+ * (URLs, timestamps, descriptions) are preserved verbatim. Currency prefixes
+ * like `$100: coffee budget` are left untouched.
+ */
+fun parseQuickAddInput(input: String, projects: List<Project>): ParsedQuickAdd {
+    var rest = input.trimStart()
+    var matchedProject: Project? = null
+    var explicitInbox = false
+    var unknownProject: String? = null
+    val tags = ArrayList<String>()
+    val seenTags = HashSet<String>()
+    var hasTokens = false
+
+    while (rest.startsWith('$') || rest.startsWith('#')) {
+        val colonIdx = rest.indexOf(':')
+        if (colonIdx == -1) break
+
+        val marker = rest[0]
+        val rawValue = rest.substring(1, colonIdx).trim()
+        val after = rest.substring(colonIdx + 1).trimStart()
+        if (rawValue.isEmpty()) break
+
+        if (marker == '$') {
+            if (matchedProject != null || explicitInbox) break
+            val project = findMatchingProject(rawValue, projects)
+            if (project != null) {
+                matchedProject = project
+                hasTokens = true
+                rest = after
+                continue
+            }
+            if (rawValue.equals("inbox", ignoreCase = true)) {
+                explicitInbox = true
+                hasTokens = true
+                rest = after
+                continue
+            }
+            if (Regex("[a-zA-Z]").containsMatchIn(rawValue)) {
+                unknownProject = rawValue
+            }
+            break
+        }
+
+        val tag = rawValue.lowercase().trimStart('#').replace(Regex("\\s+"), "-")
+        if (tag.isEmpty()) break
+        if (seenTags.add(tag)) tags.add(tag)
+        hasTokens = true
+        rest = after
+    }
+
+    return ParsedQuickAdd(
+        title = rest.trim(),
+        matchedProject = matchedProject,
+        explicitInbox = explicitInbox,
+        unknownProject = unknownProject,
+        tags = tags,
+        hasTokens = hasTokens,
+    )
 }
 
 enum class SmartView(val id: String, val label: String) {
@@ -158,10 +301,10 @@ fun groupTasks(
         }
         "due" -> {
             val buckets = listOf(
-                Triple("overdue", "Overdue", getColor("crimson").hex) to tasks.filter { it.dueDate.isNotBlank() && it.dueDate < todayStr },
-                Triple("today", "Today", getColor("solar").hex) to tasks.filter { it.dueDate == todayStr },
-                Triple("tomorrow", "Tomorrow", getColor("celestial").hex) to tasks.filter { it.dueDate == today.plusDays(1).toString() },
-                Triple("upcoming", "Upcoming", getColor("indigo").hex) to tasks.filter { it.dueDate > today.plusDays(1).toString() },
+                Triple("overdue", "Overdue", getColor("crimson").hex) to tasks.filter { it.dueDate.isNotBlank() && it.dueDate < todayStr }.sortedWith(::compareByDueSchedule),
+                Triple("today", "Today", getColor("solar").hex) to tasks.filter { it.dueDate == todayStr }.sortedWith(::compareByDueSchedule),
+                Triple("tomorrow", "Tomorrow", getColor("celestial").hex) to tasks.filter { it.dueDate == today.plusDays(1).toString() }.sortedWith(::compareByDueSchedule),
+                Triple("upcoming", "Upcoming", getColor("indigo").hex) to tasks.filter { it.dueDate > today.plusDays(1).toString() }.sortedWith(::compareByDueSchedule),
                 Triple("none", "No due date", getColor("slate").hex) to tasks.filter { it.dueDate.isBlank() },
             )
             buckets.mapNotNull { (meta, list) ->
